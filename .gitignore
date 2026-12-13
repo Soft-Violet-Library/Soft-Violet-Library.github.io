@@ -1,4 +1,6 @@
 assets/cover_dawn.jpg
 assets/cover_night.jpg
+data/drafts_source.json
+scripts/
 .DS_Store
 Thumbs.db

@@ -6,6 +6,172 @@
   const LIBRARY = window.NOVEL_LIBRARY;
   const STORAGE_SETTINGS = "novel_archive_settings_v1";
   const STORAGE_HISTORY = "novel_archive_history_v1";
+  const STORAGE_AUTHOR_PIN = "novel_archive_author_pin_v1";
+
+  // ── Pure-JS SHA-256 + HMAC-SHA256 + Draft Decryption (works on both HTTPS & file://) ──
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]);
+
+  function concatBytes(...arrays) {
+    let total = 0;
+    for (const a of arrays) total += a.length;
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const a of arrays) {
+      out.set(a, pos);
+      pos += a.length;
+    }
+    return out;
+  }
+
+  function sha256(bytes) {
+    const len = bytes.length;
+    const bitLen = len * 8;
+    const paddedLen = Math.ceil((len + 9) / 64) * 64;
+    const buf = new Uint8Array(paddedLen);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    const view = new DataView(buf.buffer);
+    view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+    view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+
+    for (let offset = 0; offset < paddedLen; offset += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+        const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4, h5, h6, h7].forEach((val, idx) => outView.setUint32(idx * 4, val, false));
+    return out;
+  }
+
+  function hmacSha256(key, data) {
+    let k = key.length > 64 ? sha256(key) : key;
+    const ipad = new Uint8Array(64);
+    const opad = new Uint8Array(64);
+    ipad.fill(0x36);
+    opad.fill(0x5c);
+    for (let i = 0; i < k.length; i++) {
+      ipad[i] ^= k[i];
+      opad[i] ^= k[i];
+    }
+    return sha256(concatBytes(opad, sha256(concatBytes(ipad, data))));
+  }
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  function decryptDraftBundle(password) {
+    const bundle = window.NOVEL_DRAFTS_ENCRYPTED;
+    if (!bundle || !bundle.ct) return { novels: {} };
+    const enc = new TextEncoder();
+    const passBytes = enc.encode(password);
+    const salt = b64ToBytes(bundle.salt);
+    const nonce = b64ToBytes(bundle.nonce);
+    const ct = b64ToBytes(bundle.ct);
+    const expectedMac = b64ToBytes(bundle.mac);
+    const iter = bundle.iter || 2000;
+
+    let h = sha256(concatBytes(salt, passBytes));
+    for (let i = 0; i < iter; i++) {
+      h = sha256(concatBytes(h, salt, passBytes));
+    }
+
+    const encKey = sha256(concatBytes(h, enc.encode("enc")));
+    const macKey = sha256(concatBytes(h, enc.encode("mac")));
+
+    const actualMac = hmacSha256(macKey, concatBytes(salt, nonce, ct));
+    let diff = actualMac.length ^ expectedMac.length;
+    for (let i = 0; i < actualMac.length; i++) diff |= actualMac[i] ^ expectedMac[i];
+    if (diff !== 0) return null;
+
+    const plain = new Uint8Array(ct.length);
+    const ctrBytes = new Uint8Array(4);
+    const ctrView = new DataView(ctrBytes.buffer);
+    let counter = 0;
+    for (let offset = 0; offset < ct.length; offset += 32) {
+      ctrView.setUint32(0, counter++, false);
+      const ks = sha256(concatBytes(encKey, nonce, ctrBytes));
+      const take = Math.min(32, ct.length - offset);
+      for (let j = 0; j < take; j++) {
+        plain[offset + j] = ct[offset + j] ^ ks[j];
+      }
+    }
+
+    const jsonStr = new TextDecoder("utf-8").decode(plain);
+    return JSON.parse(jsonStr);
+  }
+
+  function getMergedNovel(rawNovel) {
+    if (!rawNovel) return null;
+    if (!state.authorUnlocked || !state.draftData || !state.draftData.novels) {
+      return rawNovel;
+    }
+    const draftPack = state.draftData.novels[rawNovel.id];
+    if (!draftPack) return rawNovel;
+
+    const pubIds = new Set(rawNovel.episodes.map((e) => e.id));
+    const draftEps = (draftPack.episodes || [])
+      .filter((e) => !pubIds.has(e.id))
+      .map((e) => ({ ...e, isDraft: true }));
+
+    const mergedEpisodes = [...rawNovel.episodes, ...draftEps];
+    const mergedWorld = [
+      ...rawNovel.worldbuilding,
+      ...(draftPack.worldbuilding || []).map((w) => ({ ...w, isDraft: true }))
+    ];
+    const noteMap = draftPack.characterProgressNotes || {};
+    const mergedChars = rawNovel.characters.map((ch) =>
+      noteMap[ch.name] ? { ...ch, progressNote: noteMap[ch.name] } : ch
+    );
+
+    return {
+      ...rawNovel,
+      episodes: mergedEpisodes,
+      worldbuilding: mergedWorld,
+      characters: mergedChars,
+      draftCount: draftEps.length
+    };
+  }
+
+  function getNovelById(novelId) {
+    const raw = LIBRARY.novels.find((n) => n.id === novelId);
+    return getMergedNovel(raw);
+  }
 
   const DEFAULT_SETTINGS = {
     theme: "dark",
@@ -23,9 +189,59 @@
     coverIndex: 0,
     settingsOpen: false,
     episodeMenuOpen: false,
+    authorUnlocked: false,
+    authorModalOpen: false,
+    authorError: "",
+    draftData: null,
     settings: loadSettings(),
     history: loadHistory()
   };
+
+  function restoreAuthorSession() {
+    try {
+      const savedPin = localStorage.getItem(STORAGE_AUTHOR_PIN);
+      if (!savedPin) return;
+      const data = decryptDraftBundle(savedPin);
+      if (data) {
+        state.authorUnlocked = true;
+        state.draftData = data;
+      } else {
+        localStorage.removeItem(STORAGE_AUTHOR_PIN);
+      }
+    } catch {}
+  }
+
+  function unlockAuthorMode(pin, remember) {
+    try {
+      const data = decryptDraftBundle(pin);
+      if (!data) {
+        state.authorError = "비밀번호가 올바르지 않습니다.";
+        return false;
+      }
+      state.authorUnlocked = true;
+      state.draftData = data;
+      state.authorModalOpen = false;
+      state.authorError = "";
+      try {
+        if (remember) localStorage.setItem(STORAGE_AUTHOR_PIN, pin);
+        else localStorage.removeItem(STORAGE_AUTHOR_PIN);
+      } catch {}
+      return true;
+    } catch {
+      state.authorError = "복호화 중 오류가 발생했습니다.";
+      return false;
+    }
+  }
+
+  function lockAuthorMode() {
+    state.authorUnlocked = false;
+    state.draftData = null;
+    state.authorModalOpen = false;
+    state.authorError = "";
+    try {
+      localStorage.removeItem(STORAGE_AUTHOR_PIN);
+    } catch {}
+  }
 
   function loadSettings() {
     try {
@@ -140,6 +356,15 @@
             </div>`;
         }
 
+        // Multi-line Choice box (e.g. [포기] / [조건 수정] / [본인 감당])
+        if (
+          lines.length > 1 &&
+          lines.every((l) => /^\[.+\]$/.test(l.trim())) &&
+          lines.some((l) => l.includes("포기") || l.includes("본인 감당") || l.includes("조건 수정"))
+        ) {
+          return `<div class="choice-box">${lines.map((l) => `<span class="choice-pill">${escapeHtml(l.trim())}</span>`).join("")}</div>`;
+        }
+
         // SMS Notification block (multi-line or contains " / ")
         if (
           lines.every((l) => /^\[.+\]$/.test(l.trim())) &&
@@ -175,6 +400,42 @@
       .join("\n");
   }
 
+  // ── Author Mode Password Modal ──
+  function renderAuthorModal() {
+    if (!state.authorModalOpen) return "";
+    return `
+      <div class="modal-backdrop" data-close-author-modal>
+        <div class="author-modal" role="dialog" aria-modal="true" aria-labelledby="author-modal-title">
+          <div class="author-modal-head">
+            <h3 id="author-modal-title">🔒 작가 모드 잠금 해제</h3>
+            <button class="modal-close-btn" data-close-author-modal aria-label="닫기">✕</button>
+          </div>
+          <p class="author-modal-desc">비밀번호를 입력하면 수정 중인 미공개 초안 회차를 확인할 수 있습니다.</p>
+          <form id="author-login-form" class="author-modal-form">
+            <input
+              type="password"
+              id="author-pin-input"
+              class="author-pin-input"
+              inputmode="numeric"
+              autocomplete="off"
+              placeholder="비밀번호 입력"
+              autofocus
+            />
+            ${state.authorError ? `<div class="author-error">${escapeHtml(state.authorError)}</div>` : ""}
+            <label class="author-remember">
+              <input type="checkbox" id="author-remember-chk" checked />
+              <span>이 기기에서 작가 모드 유지</span>
+            </label>
+            <div class="author-modal-actions">
+              <button type="button" class="btn btn-secondary" data-close-author-modal>취소</button>
+              <button type="submit" class="btn btn-primary">열기</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   // ── Shared Top Navbar (Home / Detail) ──
   function renderNavbar() {
     const t = state.settings.theme;
@@ -187,6 +448,11 @@
             <span class="brand-sub">${escapeHtml(LIBRARY.siteSubtitle)}</span>
           </a>
           <div class="nav-actions">
+            ${
+              state.authorUnlocked
+                ? `<button class="author-nav-btn unlocked" data-lock-author title="클릭하여 작가 모드 잠그기">🔓 작가 모드 ON</button>`
+                : `<button class="author-nav-btn" data-open-author-modal title="미공개 초안 보기 (작가 전용)">🔒 작가</button>`
+            }
             <div class="theme-pills" role="group" aria-label="화면 테마">
               <button class="theme-pill ${t === "light" ? "active" : ""}" data-set-theme="light">라이트</button>
               <button class="theme-pill ${t === "sepia" ? "active" : ""}" data-set-theme="sepia">세피아</button>
@@ -195,12 +461,14 @@
           </div>
         </div>
       </header>
+      ${renderAuthorModal()}
     `;
   }
 
   // ── Home View (Multi-Novel Bookshelf) ──
   function renderHome() {
-    const featured = LIBRARY.novels.find((n) => !n.isPlaceholder) || LIBRARY.novels[0];
+    const mergedNovels = LIBRARY.novels.map(getMergedNovel);
+    const featured = mergedNovels.find((n) => !n.isPlaceholder) || mergedNovels[0];
     const hist = state.history[featured.id];
     const continueEp =
       hist && featured.episodes.find((e) => e.id === hist.lastEpId);
@@ -208,7 +476,7 @@
     const totalChars = featured.episodes.reduce((acc, e) => acc + countChars(e.content), 0);
 
     const filters = ["전체", "연재중", "완결", "준비중"];
-    const filteredNovels = LIBRARY.novels.filter((n) =>
+    const filteredNovels = mergedNovels.filter((n) =>
       state.filter === "전체" ? true : n.status === state.filter
     );
 
@@ -302,7 +570,7 @@
 
   // ── Novel Detail View (Episodes / Worldbuilding / Characters) ──
   function renderDetail(novelId) {
-    const novel = LIBRARY.novels.find((n) => n.id === novelId);
+    const novel = getNovelById(novelId);
     if (!novel) {
       return `${renderNavbar()}<main class="container"><div class="empty-state">작품을 찾을 수 없습니다. <a href="#/" style="color:var(--accent)">서재로 돌아가기</a></div></main>`;
     }
@@ -364,6 +632,14 @@
             : [...novel.episodes].reverse();
 
         tabContent = `
+          ${
+            state.authorUnlocked
+              ? `<div class="author-mode-banner">
+                   <span>🔓 <strong>작가 모드 활성화</strong> — 미공개 초안 ${novel.draftCount || 0}화가 함께 표시됩니다. (일반 방문자에게는 보이지 않습니다)</span>
+                   <button class="filter-pill" data-lock-author>🔒 작가 모드 끄기</button>
+                 </div>`
+              : ""
+          }
           <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
             <button class="filter-pill" data-toggle-sort>
               정렬: ${state.episodeSort === "asc" ? "첫화부터 ↑" : "최신순 ↓"}
@@ -376,10 +652,11 @@
                 const mins = estimateMinutes(chars);
                 const isRead = hist.readIds.includes(ep.id);
                 return `
-                  <a href="#/novel/${novel.id}/ep/${ep.id}" class="episode-row ${isRead ? "read" : ""}">
+                  <a href="#/novel/${novel.id}/ep/${ep.id}" class="episode-row ${isRead ? "read" : ""} ${ep.isDraft ? "is-draft" : ""}">
                     <div class="episode-left">
                       <span class="episode-num">${escapeHtml(ep.numberLabel)}</span>
                       <span class="episode-name">${escapeHtml(ep.title)}</span>
+                      ${ep.isDraft ? `<span class="draft-chip">초안 · 미공개</span>` : ""}
                     </div>
                     <div class="episode-right">
                       ${isRead ? `<span class="read-chip">읽음</span>` : ""}
@@ -549,7 +826,7 @@
 
   // ── Dedicated Novel Reader View ──
   function renderReader(novelId, epId) {
-    const novel = LIBRARY.novels.find((n) => n.id === novelId);
+    const novel = getNovelById(novelId);
     if (!novel) return renderDetail(novelId);
     const epIdx = novel.episodes.findIndex((e) => e.id === epId);
     const ep = novel.episodes[epIdx];
@@ -622,6 +899,7 @@
               >
                 <span class="episode-drawer-num">${escapeHtml(item.numberLabel)}</span>
                 <span class="episode-drawer-title">${escapeHtml(item.title)}</span>
+                ${item.isDraft ? `<span class="draft-chip">초안</span>` : ""}
               </button>
             `
           )
@@ -677,7 +955,10 @@
 
       <main class="reader-shell" style="max-width:${s.width + 40}px;">
         <header class="reader-header">
-          <div class="reader-ep-badge">${escapeHtml(ep.numberLabel)}</div>
+          <div class="reader-ep-badge">
+            ${escapeHtml(ep.numberLabel)}
+            ${ep.isDraft ? `<span class="draft-chip" style="margin-left:6px;">초안 · 미공개</span>` : ""}
+          </div>
           <h1 class="reader-title">${escapeHtml(ep.title)}</h1>
           <div class="reader-meta">${escapeHtml(ep.date)} · ${formatNumber(chars)}자 · 읽는 시간 약 ${mins}분</div>
         </header>
@@ -751,7 +1032,15 @@
 
   // Event delegation
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-go]");
+    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
+
+    if (target && target.hasAttribute("data-close-author-modal")) {
+      if (target.classList.contains("modal-backdrop") && e.target !== target) return;
+      state.authorModalOpen = false;
+      state.authorError = "";
+      render(false);
+      return;
+    }
 
     if (!target) {
       // Close drawers if clicking outside them
@@ -816,6 +1105,15 @@
       state.settings.width = Number(target.getAttribute("data-set-width"));
       saveSettings();
       render(false);
+    } else if (target.hasAttribute("data-open-author-modal")) {
+      state.authorModalOpen = true;
+      state.authorError = "";
+      render(false);
+      const inp = document.getElementById("author-pin-input");
+      if (inp) inp.focus();
+    } else if (target.hasAttribute("data-lock-author")) {
+      lockAuthorMode();
+      render(false);
     } else if (target.hasAttribute("data-go")) {
       const dest = target.getAttribute("data-go");
       state.episodeMenuOpen = false;
@@ -827,12 +1125,35 @@
     }
   });
 
-  // Keyboard shortcuts inside reader (ArrowLeft / ArrowRight)
+  document.addEventListener("submit", (e) => {
+    if (e.target && e.target.id === "author-login-form") {
+      e.preventDefault();
+      const inp = document.getElementById("author-pin-input");
+      const chk = document.getElementById("author-remember-chk");
+      const pin = inp ? inp.value.trim() : "";
+      const remember = chk ? chk.checked : true;
+      if (unlockAuthorMode(pin, remember)) {
+        render(false);
+      } else {
+        render(false);
+        const retry = document.getElementById("author-pin-input");
+        if (retry) retry.focus();
+      }
+    }
+  });
+
+  // Keyboard shortcuts inside reader (ArrowLeft / ArrowRight) & Escape to close modal
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.authorModalOpen) {
+      state.authorModalOpen = false;
+      state.authorError = "";
+      render(false);
+      return;
+    }
     const route = parseRoute();
     if (route.view !== "reader") return;
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    const novel = LIBRARY.novels.find((n) => n.id === route.novelId);
+    const novel = getNovelById(route.novelId);
     if (!novel) return;
     const idx = novel.episodes.findIndex((ep) => ep.id === route.epId);
     if (e.key === "ArrowLeft" && idx > 0) {
@@ -850,5 +1171,6 @@
     render(true);
   });
 
+  restoreAuthorSession();
   render(true);
 })();
