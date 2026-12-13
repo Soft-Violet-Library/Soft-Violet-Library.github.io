@@ -164,6 +164,7 @@
       episodes: mergedEpisodes,
       worldbuilding: mergedWorld,
       characters: mergedChars,
+      highlights: draftPack.highlights || {},
       draftCount: draftEps.length
     };
   }
@@ -178,7 +179,8 @@
     font: "sans",       // sans | serif | batang
     fontSize: 17,       // 14 ~ 24
     lineHeight: 1.95,   // 1.7 | 1.95 | 2.2
-    width: 680          // 580 | 680 | 780
+    width: 680,         // 580 | 680 | 780
+    highlights: true    // 작가 모드 하이라이트 연출·삽화 ON/OFF
   };
 
   let state = {
@@ -326,8 +328,9 @@
   }
 
   // ── Web-Novel Prose Renderer ──
-  function formatEpisodeHtml(rawText) {
+  function formatEpisodeHtml(rawText, highlightCfg = null) {
     const blocks = rawText.trim().split(/\n{2,}/);
+    let roarCount = 0;
     return blocks
       .map((block) => {
         const trimmed = block.trim();
@@ -375,6 +378,24 @@
 
         // Standalone Event Inspection box: [ ... ]
         if (lines.length === 1 && /^\[.+\]$/.test(trimmed)) {
+          if (highlightCfg && highlightCfg.eventTrigger && trimmed === highlightCfg.eventTrigger) {
+            const imgHtml = highlightCfg.imageDataUrl
+              ? `
+                <figure class="highlight-scene-card" data-fx="scene-image">
+                  <div class="highlight-scene-frame">
+                    <img src="${highlightCfg.imageDataUrl}" alt="${escapeHtml(highlightCfg.illustrationCaption || "하이라이트 삽화")}" loading="lazy" />
+                    <div class="highlight-scene-wave" aria-hidden="true"></div>
+                    <div class="highlight-scene-overlay-text" aria-hidden="true">${escapeHtml(trimmed)}</div>
+                  </div>
+                  <figcaption class="highlight-scene-cap">
+                    <span class="draft-chip">시범 연출 · 작가 전용</span>
+                    <span>${escapeHtml(highlightCfg.illustrationCaption || "")}</span>
+                  </figcaption>
+                </figure>
+              `
+              : "";
+            return `<div class="event-box fx-event-target" data-fx="event-reveal">${escapeHtml(trimmed)}</div>${imgHtml}`;
+          }
           return `<div class="event-box">${escapeHtml(trimmed)}</div>`;
         }
 
@@ -391,7 +412,16 @@
           !/[“”‘’]/.test(trimmed) &&
           !/(그리고|무엇보다|하지만|그러나)/.test(trimmed)
         ) {
+          if (highlightCfg && highlightCfg.cueTrigger && trimmed === highlightCfg.cueTrigger) {
+            roarCount++;
+            return `<p class="sfx-line fx-roar-target" data-fx="roar" data-roar-idx="${roarCount}">${escapeHtml(trimmed)}</p>`;
+          }
           return `<p class="sfx-line">${escapeHtml(trimmed)}</p>`;
+        }
+
+        // Calm / silence trigger line for highlight vignette release
+        if (highlightCfg && highlightCfg.calmTrigger && trimmed === highlightCfg.calmTrigger) {
+          return `<p class="fx-calm-target" data-fx="calm">${escapeHtml(trimmed)}</p>`;
         }
 
         // Standard paragraph (preserve single line breaks for dialogue exchanges)
@@ -840,6 +870,12 @@
     const mins = estimateMinutes(chars);
 
     const s = state.settings;
+    const highlightCfg =
+      state.authorUnlocked && s.highlights && novel.highlights && novel.highlights[ep.id]
+        ? novel.highlights[ep.id]
+        : null;
+    const hasHighlightForEp =
+      state.authorUnlocked && novel.highlights && Boolean(novel.highlights[ep.id]);
     const fontFamily =
       s.font === "serif"
         ? "var(--font-serif)"
@@ -951,13 +987,28 @@
             <button class="setting-opt ${s.width === 780 ? "active" : ""}" data-set-width="780">넓게</button>
           </div>
         </div>
+
+        ${
+          state.authorUnlocked
+            ? `<div class="setting-group">
+                 <div class="setting-label"><span>하이라이트 연출·삽화</span><span>작가 시범</span></div>
+                 <div class="setting-options" style="grid-template-columns:repeat(2,1fr);">
+                   <button class="setting-opt ${s.highlights ? "active" : ""}" data-set-highlights="on">켜기</button>
+                   <button class="setting-opt ${!s.highlights ? "active" : ""}" data-set-highlights="off">끄기</button>
+                 </div>
+               </div>`
+            : ""
+        }
       </aside>
 
-      <main class="reader-shell" style="max-width:${s.width + 40}px;">
+      ${highlightCfg ? `<div class="reader-fx-vignette" id="reader-fx-vignette" aria-hidden="true"></div>` : ""}
+
+      <main class="reader-shell" id="reader-shell" style="max-width:${s.width + 40}px;">
         <header class="reader-header">
           <div class="reader-ep-badge">
             ${escapeHtml(ep.numberLabel)}
             ${ep.isDraft ? `<span class="draft-chip" style="margin-left:6px;">초안 · 미공개</span>` : ""}
+            ${hasHighlightForEp ? `<span class="draft-chip" style="margin-left:6px;">${s.highlights ? "연출 ON" : "연출 OFF"}</span>` : ""}
           </div>
           <h1 class="reader-title">${escapeHtml(ep.title)}</h1>
           <div class="reader-meta">${escapeHtml(ep.date)} · ${formatNumber(chars)}자 · 읽는 시간 약 ${mins}분</div>
@@ -967,7 +1018,7 @@
           class="reader-prose"
           style="font-family:${fontFamily}; font-size:${s.fontSize}px; line-height:${s.lineHeight};"
         >
-          ${formatEpisodeHtml(ep.content)}
+          ${formatEpisodeHtml(ep.content, highlightCfg)}
         </article>
 
         <nav class="reader-footer" aria-label="회차 이동">
@@ -993,8 +1044,69 @@
     `;
   }
 
+  let activeFxObserver = null;
+
+  function teardownHighlightFx() {
+    if (activeFxObserver) {
+      activeFxObserver.disconnect();
+      activeFxObserver = null;
+    }
+  }
+
+  function setupHighlightFx() {
+    teardownHighlightFx();
+    const targets = document.querySelectorAll("[data-fx]");
+    if (!targets.length || typeof IntersectionObserver === "undefined") return;
+
+    const shell = document.getElementById("reader-shell");
+    const vignette = document.getElementById("reader-fx-vignette");
+
+    function triggerTremor(strong) {
+      if (!shell) return;
+      shell.classList.remove("fx-shake", "fx-shake-strong");
+      void shell.offsetWidth;
+      shell.classList.add(strong ? "fx-shake-strong" : "fx-shake");
+    }
+
+    activeFxObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const el = entry.target;
+          const kind = el.getAttribute("data-fx");
+
+          if (kind === "roar") {
+            const idx = Number(el.getAttribute("data-roar-idx") || "1");
+            if (!el.classList.contains("fx-triggered")) {
+              el.classList.add("fx-triggered");
+              triggerTremor(idx >= 2);
+            }
+            if (vignette) {
+              vignette.classList.add("active");
+              if (idx >= 2) vignette.classList.add("peak");
+            }
+          } else if (kind === "event-reveal") {
+            el.classList.add("fx-triggered");
+            if (vignette) vignette.classList.add("active");
+          } else if (kind === "scene-image") {
+            el.classList.add("fx-triggered");
+          } else if (kind === "calm") {
+            el.classList.add("fx-triggered");
+            if (vignette) {
+              vignette.classList.remove("active", "peak");
+            }
+          }
+        });
+      },
+      { threshold: 0.35, rootMargin: "0px 0px -12% 0px" }
+    );
+
+    targets.forEach((el) => activeFxObserver.observe(el));
+  }
+
   // ── Main Render & Event Wiring ──
   function render(scrollToTop = true) {
+    teardownHighlightFx();
     applyTheme();
     const route = parseRoute();
     const app = document.getElementById("app");
@@ -1003,6 +1115,7 @@
     if (route.view === "reader") {
       progressEl.classList.add("active");
       app.innerHTML = renderReader(route.novelId, route.epId);
+      setupHighlightFx();
     } else {
       state.settingsOpen = false;
       state.episodeMenuOpen = false;
@@ -1032,7 +1145,7 @@
 
   // Event delegation
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
+    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-set-highlights], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
 
     if (target && target.hasAttribute("data-close-author-modal")) {
       if (target.classList.contains("modal-backdrop") && e.target !== target) return;
@@ -1103,6 +1216,10 @@
       render(false);
     } else if (target.hasAttribute("data-set-width")) {
       state.settings.width = Number(target.getAttribute("data-set-width"));
+      saveSettings();
+      render(false);
+    } else if (target.hasAttribute("data-set-highlights")) {
+      state.settings.highlights = target.getAttribute("data-set-highlights") === "on";
       saveSettings();
       render(false);
     } else if (target.hasAttribute("data-open-author-modal")) {
