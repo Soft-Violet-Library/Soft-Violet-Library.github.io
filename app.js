@@ -378,8 +378,8 @@
           return `<div class="event-box">${escapeHtml(trimmed)}</div>`;
         }
 
-        // Experiment notebook lines (e.g. "1. 발현 시점: ...")
-        if (lines.length === 1 && /^\d+\.\s+[^:]+:/.test(trimmed)) {
+        // Experiment notebook lines (e.g. "1. 시작 — ..." or "1. 발현 시점: ...")
+        if (lines.length === 1 && /^\d+\.\s+[^:—]+[:—]/.test(trimmed)) {
           return `<div class="note-line">${escapeHtml(trimmed)}</div>`;
         }
 
