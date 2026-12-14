@@ -144,12 +144,19 @@
     const draftPack = state.draftData.novels[rawNovel.id];
     if (!draftPack) return rawNovel;
 
+    const overrides = draftPack.episodeOverrides || {};
+    const baseEpisodes = rawNovel.episodes.map((ep) =>
+      overrides[ep.id]
+        ? { ...ep, content: overrides[ep.id].content, isStyleTest: true }
+        : ep
+    );
+
     const pubIds = new Set(rawNovel.episodes.map((e) => e.id));
     const draftEps = (draftPack.episodes || [])
       .filter((e) => !pubIds.has(e.id))
       .map((e) => ({ ...e, isDraft: true }));
 
-    const mergedEpisodes = [...rawNovel.episodes, ...draftEps];
+    const mergedEpisodes = [...baseEpisodes, ...draftEps];
     const mergedWorld = [
       ...rawNovel.worldbuilding,
       ...(draftPack.worldbuilding || []).map((w) => ({ ...w, isDraft: true }))
@@ -165,6 +172,7 @@
       worldbuilding: mergedWorld,
       characters: mergedChars,
       highlights: draftPack.highlights || {},
+      overrideCount: Object.keys(overrides).length,
       draftCount: draftEps.length
     };
   }
@@ -330,7 +338,14 @@
   // ── Web-Novel Prose Renderer ──
   function formatEpisodeHtml(rawText, highlightCfg = null) {
     const blocks = rawText.trim().split(/\n{2,}/);
+    const roars = (highlightCfg && highlightCfg.roarTriggers) || [];
+    const glitches = (highlightCfg && highlightCfg.glitchTriggers) || [];
+    const pulses = (highlightCfg && highlightCfg.pulseTriggers) || {};
+    const events = highlightCfg && highlightCfg.eventTriggers;
+    const calms = (highlightCfg && highlightCfg.calmTriggers) || [];
+    const enableChoiceFx = Boolean(highlightCfg && highlightCfg.choiceTrigger);
     let roarCount = 0;
+
     return blocks
       .map((block) => {
         const trimmed = block.trim();
@@ -365,7 +380,9 @@
           lines.every((l) => /^\[.+\]$/.test(l.trim())) &&
           lines.some((l) => l.includes("포기") || l.includes("본인 감당") || l.includes("조건 수정"))
         ) {
-          return `<div class="choice-box">${lines.map((l) => `<span class="choice-pill">${escapeHtml(l.trim())}</span>`).join("")}</div>`;
+          const fxAttr = enableChoiceFx ? ` data-fx="choice-alert"` : "";
+          const fxCls = enableChoiceFx ? ` fx-choice-target` : "";
+          return `<div class="choice-box${fxCls}"${fxAttr}>${lines.map((l) => `<span class="choice-pill">${escapeHtml(l.trim())}</span>`).join("")}</div>`;
         }
 
         // SMS Notification block (multi-line or contains " / ")
@@ -378,23 +395,10 @@
 
         // Standalone Event Inspection box: [ ... ]
         if (lines.length === 1 && /^\[.+\]$/.test(trimmed)) {
-          if (highlightCfg && highlightCfg.eventTrigger && trimmed === highlightCfg.eventTrigger) {
-            const imgHtml = highlightCfg.imageDataUrl
-              ? `
-                <figure class="highlight-scene-card" data-fx="scene-image">
-                  <div class="highlight-scene-frame">
-                    <img src="${highlightCfg.imageDataUrl}" alt="${escapeHtml(highlightCfg.illustrationCaption || "하이라이트 삽화")}" loading="lazy" />
-                    <div class="highlight-scene-wave" aria-hidden="true"></div>
-                    <div class="highlight-scene-overlay-text" aria-hidden="true">${escapeHtml(trimmed)}</div>
-                  </div>
-                  <figcaption class="highlight-scene-cap">
-                    <span class="draft-chip">시범 연출 · 작가 전용</span>
-                    <span>${escapeHtml(highlightCfg.illustrationCaption || "")}</span>
-                  </figcaption>
-                </figure>
-              `
-              : "";
-            return `<div class="event-box fx-event-target" data-fx="event-reveal">${escapeHtml(trimmed)}</div>${imgHtml}`;
+          const isEventFx =
+            events === "*" || (Array.isArray(events) && events.includes(trimmed));
+          if (isEventFx) {
+            return `<div class="event-box fx-event-target" data-fx="event-reveal">${escapeHtml(trimmed)}</div>`;
           }
           return `<div class="event-box">${escapeHtml(trimmed)}</div>`;
         }
@@ -412,15 +416,23 @@
           !/[“”‘’]/.test(trimmed) &&
           !/(그리고|무엇보다|하지만|그러나)/.test(trimmed)
         ) {
-          if (highlightCfg && highlightCfg.cueTrigger && trimmed === highlightCfg.cueTrigger) {
+          if (roars.includes(trimmed)) {
             roarCount++;
-            return `<p class="sfx-line fx-roar-target" data-fx="roar" data-roar-idx="${roarCount}">${escapeHtml(trimmed)}</p>`;
+            const strong = trimmed.includes("!!") || roarCount >= 2 || trimmed.includes("콰아") || trimmed.includes("콰직");
+            return `<p class="sfx-line fx-roar-target" data-fx="roar" data-strong="${strong ? "1" : "0"}">${escapeHtml(trimmed)}</p>`;
+          }
+          if (glitches.includes(trimmed)) {
+            const strong = trimmed.includes("!!");
+            return `<p class="sfx-line fx-glitch-target" data-fx="glitch" data-strong="${strong ? "1" : "0"}">${escapeHtml(trimmed)}</p>`;
+          }
+          if (pulses[trimmed]) {
+            return `<p class="sfx-line fx-pulse-target fx-pulse-${escapeHtml(pulses[trimmed])}" data-fx="pulse" data-pulse="${escapeHtml(pulses[trimmed])}">${escapeHtml(trimmed)}</p>`;
           }
           return `<p class="sfx-line">${escapeHtml(trimmed)}</p>`;
         }
 
         // Calm / silence trigger line for highlight vignette release
-        if (highlightCfg && highlightCfg.calmTrigger && trimmed === highlightCfg.calmTrigger) {
+        if (calms.includes(trimmed)) {
           return `<p class="fx-calm-target" data-fx="calm">${escapeHtml(trimmed)}</p>`;
         }
 
@@ -665,8 +677,8 @@
           ${
             state.authorUnlocked
               ? `<div class="author-mode-banner">
-                   <span>🔓 <strong>작가 모드 활성화</strong> — 미공개 초안 ${novel.draftCount || 0}화가 함께 표시됩니다. (일반 방문자에게는 보이지 않습니다)</span>
-                   <button class="filter-pill" data-lock-author>🔒 작가 모드 끄기</button>
+                   <span>🔓 <strong>작가 모드 활성화</strong> — 문체 테스트본(${novel.overrideCount || 0}화) · 미공개 초안(${novel.draftCount || 0}화) · 텍스트 모션 연출 적용 중</span>
+                   <button class="filter-pill" data-lock-author>🔒 원본 보기 (끄기)</button>
                  </div>`
               : ""
           }
@@ -686,7 +698,7 @@
                     <div class="episode-left">
                       <span class="episode-num">${escapeHtml(ep.numberLabel)}</span>
                       <span class="episode-name">${escapeHtml(ep.title)}</span>
-                      ${ep.isDraft ? `<span class="draft-chip">초안 · 미공개</span>` : ""}
+                      ${ep.isDraft ? `<span class="draft-chip">초안 · 테스트</span>` : ep.isStyleTest ? `<span class="test-chip">문체 테스트</span>` : ""}
                     </div>
                     <div class="episode-right">
                       ${isRead ? `<span class="read-chip">읽음</span>` : ""}
@@ -991,7 +1003,7 @@
         ${
           state.authorUnlocked
             ? `<div class="setting-group">
-                 <div class="setting-label"><span>하이라이트 연출·삽화</span><span>작가 시범</span></div>
+                 <div class="setting-label"><span>텍스트 모션 연출</span><span>작가 시범</span></div>
                  <div class="setting-options" style="grid-template-columns:repeat(2,1fr);">
                    <button class="setting-opt ${s.highlights ? "active" : ""}" data-set-highlights="on">켜기</button>
                    <button class="setting-opt ${!s.highlights ? "active" : ""}" data-set-highlights="off">끄기</button>
@@ -1007,7 +1019,7 @@
         <header class="reader-header">
           <div class="reader-ep-badge">
             ${escapeHtml(ep.numberLabel)}
-            ${ep.isDraft ? `<span class="draft-chip" style="margin-left:6px;">초안 · 미공개</span>` : ""}
+            ${ep.isDraft ? `<span class="draft-chip" style="margin-left:6px;">초안 · 테스트</span>` : ep.isStyleTest ? `<span class="test-chip" style="margin-left:6px;">문체 테스트</span>` : ""}
             ${hasHighlightForEp ? `<span class="draft-chip" style="margin-left:6px;">${s.highlights ? "연출 ON" : "연출 OFF"}</span>` : ""}
           </div>
           <h1 class="reader-title">${escapeHtml(ep.title)}</h1>
@@ -1076,24 +1088,44 @@
           const kind = el.getAttribute("data-fx");
 
           if (kind === "roar") {
-            const idx = Number(el.getAttribute("data-roar-idx") || "1");
+            const strong = el.getAttribute("data-strong") === "1";
             if (!el.classList.contains("fx-triggered")) {
               el.classList.add("fx-triggered");
-              triggerTremor(idx >= 2);
+              triggerTremor(strong);
             }
             if (vignette) {
+              vignette.classList.remove("chill");
               vignette.classList.add("active");
-              if (idx >= 2) vignette.classList.add("peak");
+              if (strong) vignette.classList.add("peak");
+            }
+          } else if (kind === "glitch") {
+            const strong = el.getAttribute("data-strong") === "1";
+            if (!el.classList.contains("fx-triggered")) {
+              el.classList.add("fx-triggered");
+              triggerTremor(strong);
+            }
+          } else if (kind === "pulse") {
+            const mode = el.getAttribute("data-pulse");
+            el.classList.add("fx-triggered");
+            if (vignette && mode === "chill") {
+              vignette.classList.add("active", "chill");
+            } else if (vignette && mode === "focus") {
+              vignette.classList.add("active");
+            }
+          } else if (kind === "choice-alert") {
+            if (!el.classList.contains("fx-triggered")) {
+              el.classList.add("fx-triggered");
+              triggerTremor(true);
+            }
+            if (vignette) {
+              vignette.classList.add("active", "peak");
             }
           } else if (kind === "event-reveal") {
-            el.classList.add("fx-triggered");
-            if (vignette) vignette.classList.add("active");
-          } else if (kind === "scene-image") {
             el.classList.add("fx-triggered");
           } else if (kind === "calm") {
             el.classList.add("fx-triggered");
             if (vignette) {
-              vignette.classList.remove("active", "peak");
+              vignette.classList.remove("active", "peak", "chill");
             }
           }
         });
