@@ -1080,60 +1080,78 @@
       shell.classList.add(strong ? "fx-shake-strong" : "fx-shake");
     }
 
+    function activateFxElement(el) {
+      const kind = el.getAttribute("data-fx");
+
+      if (kind === "roar") {
+        const strong = el.getAttribute("data-strong") === "1";
+        if (!el.classList.contains("fx-triggered")) {
+          el.classList.add("fx-triggered");
+          triggerTremor(strong);
+        }
+        if (vignette) {
+          vignette.classList.remove("chill");
+          vignette.classList.add("active");
+          if (strong) vignette.classList.add("peak");
+        }
+      } else if (kind === "glitch") {
+        const strong = el.getAttribute("data-strong") === "1";
+        if (!el.classList.contains("fx-triggered")) {
+          el.classList.add("fx-triggered");
+          triggerTremor(strong);
+        }
+      } else if (kind === "pulse") {
+        const mode = el.getAttribute("data-pulse");
+        el.classList.add("fx-triggered");
+        if (vignette && mode === "chill") {
+          vignette.classList.add("active", "chill");
+        } else if (vignette && mode === "focus") {
+          vignette.classList.add("active");
+        }
+      } else if (kind === "choice-alert") {
+        if (!el.classList.contains("fx-triggered")) {
+          el.classList.add("fx-triggered");
+          triggerTremor(true);
+        }
+        if (vignette) {
+          vignette.classList.add("active", "peak");
+        }
+      } else if (kind === "event-reveal") {
+        el.classList.add("fx-triggered");
+      } else if (kind === "calm") {
+        el.classList.add("fx-triggered");
+        if (vignette) {
+          vignette.classList.remove("active", "peak", "chill");
+        }
+      }
+    }
+
+    // Trigger when the line reaches the vertical middle band of the viewport (~30% ~ 58% from top)
     activeFxObserver = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (!entry.isIntersecting) return;
-          const el = entry.target;
-          const kind = el.getAttribute("data-fx");
-
-          if (kind === "roar") {
-            const strong = el.getAttribute("data-strong") === "1";
-            if (!el.classList.contains("fx-triggered")) {
-              el.classList.add("fx-triggered");
-              triggerTremor(strong);
-            }
-            if (vignette) {
-              vignette.classList.remove("chill");
-              vignette.classList.add("active");
-              if (strong) vignette.classList.add("peak");
-            }
-          } else if (kind === "glitch") {
-            const strong = el.getAttribute("data-strong") === "1";
-            if (!el.classList.contains("fx-triggered")) {
-              el.classList.add("fx-triggered");
-              triggerTremor(strong);
-            }
-          } else if (kind === "pulse") {
-            const mode = el.getAttribute("data-pulse");
-            el.classList.add("fx-triggered");
-            if (vignette && mode === "chill") {
-              vignette.classList.add("active", "chill");
-            } else if (vignette && mode === "focus") {
-              vignette.classList.add("active");
-            }
-          } else if (kind === "choice-alert") {
-            if (!el.classList.contains("fx-triggered")) {
-              el.classList.add("fx-triggered");
-              triggerTremor(true);
-            }
-            if (vignette) {
-              vignette.classList.add("active", "peak");
-            }
-          } else if (kind === "event-reveal") {
-            el.classList.add("fx-triggered");
-          } else if (kind === "calm") {
-            el.classList.add("fx-triggered");
-            if (vignette) {
-              vignette.classList.remove("active", "peak", "chill");
-            }
-          }
+          activateFxElement(entry.target);
         });
       },
-      { threshold: 0.35, rootMargin: "0px 0px -12% 0px" }
+      { threshold: 0.05, rootMargin: "-30% 0px -42% 0px" }
     );
 
     targets.forEach((el) => activeFxObserver.observe(el));
+
+    // Fallback for elements near the very end of the episode when scrolled all the way down
+    activeFxObserver._checkBottom = () => {
+      const atBottom =
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 40;
+      if (!atBottom) return;
+      targets.forEach((el) => {
+        if (el.classList.contains("fx-triggered")) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.top >= 0 && rect.top < window.innerHeight) {
+          activateFxElement(el);
+        }
+      });
+    };
   }
 
   // ── Main Render & Event Wiring ──
@@ -1312,7 +1330,12 @@
     }
   });
 
-  window.addEventListener("scroll", updateProgressBar, { passive: true });
+  window.addEventListener("scroll", () => {
+    updateProgressBar();
+    if (activeFxObserver && activeFxObserver._checkBottom) {
+      activeFxObserver._checkBottom();
+    }
+  }, { passive: true });
   window.addEventListener("hashchange", () => {
     state.coverIndex = 0;
     state.codexUnlocked = false;

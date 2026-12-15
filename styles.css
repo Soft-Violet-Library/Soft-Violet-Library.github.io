@@ -1711,8 +1711,8 @@ img {
 }
 
 .reader-prose .fx-choice-target {
-  opacity: 0.15;
-  transform: translateY(10px);
+  opacity: 0.85;
+  transform: translateY(4px);
 }
 
 .reader-prose .fx-choice-target.fx-triggered {
@@ -1785,8 +1785,8 @@ img {
 }
 
 .reader-prose .fx-event-target {
-  opacity: 0.25;
-  transform: translateY(8px);
+  opacity: 0.85;
+  transform: translateY(3px);
 }
 
 .reader-prose .fx-event-target.fx-triggered {
