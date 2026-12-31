@@ -1095,10 +1095,8 @@
           if (strong) vignette.classList.add("peak");
         }
       } else if (kind === "glitch") {
-        const strong = el.getAttribute("data-strong") === "1";
         if (!el.classList.contains("fx-triggered")) {
           el.classList.add("fx-triggered");
-          triggerTremor(strong);
         }
       } else if (kind === "pulse") {
         const mode = el.getAttribute("data-pulse");
@@ -1111,7 +1109,6 @@
       } else if (kind === "choice-alert") {
         if (!el.classList.contains("fx-triggered")) {
           el.classList.add("fx-triggered");
-          triggerTremor(true);
         }
         if (vignette) {
           vignette.classList.add("active", "peak");
