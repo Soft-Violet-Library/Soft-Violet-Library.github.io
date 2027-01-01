@@ -177,9 +177,24 @@
     };
   }
 
+  function getAllNovels() {
+    const publicMerged = LIBRARY.novels.map(getMergedNovel);
+    if (!state.authorUnlocked || !state.draftData || !Array.isArray(state.draftData.privateNovels)) {
+      return publicMerged;
+    }
+    const privateList = state.draftData.privateNovels.map((raw) => ({
+      ...raw,
+      isPrivateNovel: true,
+      genres: raw.genres || [],
+      episodes: (raw.episodes || []).map((e) => ({ ...e, isDraft: true })),
+      worldbuilding: raw.worldbuilding || [],
+      characters: raw.characters || []
+    }));
+    return [...publicMerged, ...privateList];
+  }
+
   function getNovelById(novelId) {
-    const raw = LIBRARY.novels.find((n) => n.id === novelId);
-    return getMergedNovel(raw);
+    return getAllNovels().find((n) => n.id === novelId) || null;
   }
 
   const DEFAULT_SETTINGS = {
@@ -194,6 +209,9 @@
   let state = {
     filter: "전체",
     detailTab: "episodes",
+    worldSubTab: "overview",
+    elementFilter: "all",
+    lastDetailNovelId: null,
     episodeSort: "asc",
     codexUnlocked: false,
     coverIndex: 0,
@@ -507,10 +525,355 @@
     `;
   }
 
+  // ── Typographic Cover Fallback for Private Draft Novels ──
+  function renderPrivateCover(novel) {
+    const accent = novel.coverAccent || "linear-gradient(155deg, #1b2434 0%, #0f1623 55%, #231b2e 100%)";
+    const emblem = novel.coverEmblem || "◈";
+    return `
+      <div class="private-cover" style="background:${escapeHtml(accent)};">
+        <div class="private-cover-top">🔒 AUTHOR ARCHIVE</div>
+        <div class="private-cover-emblem">${escapeHtml(emblem)}</div>
+        <div class="private-cover-bottom">
+          ${novel.subtitle ? `<div class="private-cover-sub">${escapeHtml(novel.subtitle)}</div>` : ""}
+          <div class="private-cover-title">${escapeHtml(novel.title)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Rich Worldbuilding: History & Faction Genealogy Matrix ──
+  function renderHistoryMatrix(matrix) {
+    if (!matrix) return "";
+    const legend = matrix.elementLegend || [];
+    const cols = matrix.columns || [];
+    const eras = matrix.eras || [];
+
+    return `
+      <div class="hm-wrap">
+        <div class="hm-header">
+          <div>
+            <h3 class="hm-title">${escapeHtml(matrix.title || "역사 · 세력 연표")}</h3>
+            ${matrix.subtitle ? `<p class="hm-subtitle">${escapeHtml(matrix.subtitle)}</p>` : ""}
+          </div>
+          ${
+            legend.length > 0
+              ? `<div class="hm-legend">
+                  ${legend
+                    .map(
+                      (item) =>
+                        `<span class="hm-el-pill" data-el="${escapeHtml(item.id)}"><span class="hm-el-dot"></span>${escapeHtml(item.label)}</span>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+
+        ${
+          matrix.highlightStrip
+            ? `<div class="hm-balance-bar">
+                <div class="hm-balance-label">${escapeHtml(matrix.highlightStrip.label)}</div>
+                <div class="hm-balance-chain">
+                  ${(matrix.highlightStrip.items || [])
+                    .map((it, idx, arr) => {
+                      const sep = idx < arr.length - 1
+                        ? `<span class="hm-balance-arrow">${escapeHtml(it.nextRel || "→")}</span>`
+                        : "";
+                      return `
+                        <div class="hm-balance-node" data-el="${escapeHtml(it.element || "neutral")}">
+                          <span class="hm-el-dot"></span>
+                          <span class="hm-balance-name">${escapeHtml(it.name)}</span>
+                          ${it.meta ? `<span class="hm-balance-meta">${escapeHtml(it.meta)}</span>` : ""}
+                        </div>${sep}
+                      `;
+                    })
+                    .join("")}
+                </div>
+                ${matrix.highlightStrip.note ? `<div class="hm-balance-note">${escapeHtml(matrix.highlightStrip.note)}</div>` : ""}
+              </div>`
+            : ""
+        }
+
+        <div class="hm-scroll">
+          <div class="hm-grid" style="grid-template-columns: 185px repeat(${cols.length}, minmax(215px, 1fr));">
+            <div class="hm-col-head hm-col-era">시대 · 연대</div>
+            ${cols
+              .map(
+                (col) => `
+                  <div class="hm-col-head" style="--col-accent:${escapeHtml(col.accent || "var(--accent)")};">
+                    <div class="hm-col-title">${escapeHtml(col.title)}</div>
+                    ${col.subtitle ? `<div class="hm-col-sub">${escapeHtml(col.subtitle)}</div>` : ""}
+                  </div>
+                `
+              )
+              .join("")}
+
+            ${eras
+              .map(
+                (era) => `
+                  <div class="hm-era-cell ${era.isCurrent ? "is-current" : ""}">
+                    <div class="hm-era-badge">${escapeHtml(era.eraLabel)}</div>
+                    <div class="hm-era-name">${escapeHtml(era.name)}</div>
+                    <div class="hm-era-period">${escapeHtml(era.period)}</div>
+                    ${era.summary ? `<div class="hm-era-summary">${escapeHtml(era.summary)}</div>` : ""}
+                  </div>
+                  ${cols
+                    .map((col) => {
+                      const cell = (era.cells && era.cells[col.id]) || null;
+                      if (!cell) {
+                        return `<div class="hm-cell hm-cell-empty"><span class="hm-empty-dash">—</span></div>`;
+                      }
+                      const events = cell.events || [];
+                      const nodes = cell.nodes || [];
+                      return `
+                        <div class="hm-cell ${era.isCurrent ? "is-current" : ""}">
+                          ${
+                            events.length > 0
+                              ? `<ul class="hm-events">
+                                  ${events.map((ev) => `<li>${escapeHtml(ev)}</li>`).join("")}
+                                </ul>`
+                              : ""
+                          }
+                          ${
+                            nodes.length > 0
+                              ? `<div class="hm-nodes">
+                                  ${nodes
+                                    .map(
+                                      (nd) => `
+                                        <div class="hm-node" data-el="${escapeHtml(nd.element || "neutral")}">
+                                          <div class="hm-node-top">
+                                            <span class="hm-el-dot"></span>
+                                            <span class="hm-node-name">${escapeHtml(nd.name)}</span>
+                                            ${nd.rank ? `<span class="hm-node-rank">${escapeHtml(nd.rank)}</span>` : ""}
+                                          </div>
+                                          ${nd.school ? `<div class="hm-node-school">${escapeHtml(nd.school)}</div>` : ""}
+                                          ${nd.note ? `<div class="hm-node-note">${escapeHtml(nd.note)}</div>` : ""}
+                                          ${nd.lineage ? `<div class="hm-node-lineage">${escapeHtml(nd.lineage)}</div>` : ""}
+                                        </div>
+                                      `
+                                    )
+                                    .join("")}
+                                </div>`
+                              : ""
+                          }
+                        </div>
+                      `;
+                    })
+                    .join("")}
+                `
+              )
+              .join("")}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Rich Worldbuilding: Element-Grouped Magic Codex ──
+  function renderElementCodex(codex) {
+    if (!codex) return "";
+    const elements = codex.elements || [];
+    const activeFilter = state.elementFilter || "all";
+    const filtered = activeFilter === "all"
+      ? elements
+      : elements.filter((el) => el.id === activeFilter);
+    const commonMechanics = codex.commonMechanics || [];
+
+    function renderStatRow(label, rank, note) {
+      const pct = Math.max(18, (6 - rank) * 20);
+      return `
+        <div class="el-stat-row">
+          <div class="el-stat-head">
+            <span>${escapeHtml(label)}</span>
+            <span class="el-stat-val">${rank}위${note ? ` · ${escapeHtml(note)}` : ""}</span>
+          </div>
+          <div class="el-stat-track">
+            <div class="el-stat-fill" style="width:${pct}%;"></div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="el-codex-wrap">
+        <div class="hm-header">
+          <div>
+            <h3 class="hm-title">${escapeHtml(codex.title || "속성별 마법 도감")}</h3>
+            ${codex.subtitle ? `<p class="hm-subtitle">${escapeHtml(codex.subtitle)}</p>` : ""}
+          </div>
+        </div>
+
+        ${
+          commonMechanics.length > 0
+            ? `<div class="el-mechanics-grid">
+                ${commonMechanics
+                  .map(
+                    (m) => `
+                      <div class="el-mech-card">
+                        <div class="el-mech-title">${escapeHtml(m.title)}</div>
+                        <div class="el-mech-desc">${escapeHtml(m.desc)}</div>
+                      </div>
+                    `
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
+        <div class="el-filter-bar" role="group" aria-label="속성 필터">
+          <button class="el-filter-pill ${activeFilter === "all" ? "active" : ""}" data-el-filter="all">
+            전체 (${elements.length})
+          </button>
+          ${elements
+            .map(
+              (el) => `
+                <button class="el-filter-pill ${activeFilter === el.id ? "active" : ""}" data-el="${escapeHtml(el.id)}" data-el-filter="${escapeHtml(el.id)}">
+                  <span class="hm-el-dot"></span>${escapeHtml(el.name)}
+                </button>
+              `
+            )
+            .join("")}
+        </div>
+
+        <div class="el-card-list">
+          ${filtered
+            .map(
+              (el) => `
+                <article class="el-card" data-el="${escapeHtml(el.id)}">
+                  <div class="el-card-head">
+                    <div class="el-card-title-group">
+                      <span class="el-icon-badge">${escapeHtml(el.symbol || "◆")}</span>
+                      <div>
+                        <h4 class="el-card-title">${escapeHtml(el.name)}</h4>
+                        ${el.tagline ? `<div class="el-card-tagline">${escapeHtml(el.tagline)}</div>` : ""}
+                      </div>
+                    </div>
+                    <div class="el-compat-row">
+                      ${el.strongAgainst ? `<span class="el-compat-chip strong">우위 &gt; ${escapeHtml(el.strongAgainst)}</span>` : ""}
+                      ${el.weakAgainst ? `<span class="el-compat-chip weak">열세 &lt; ${escapeHtml(el.weakAgainst)}</span>` : ""}
+                      ${el.compatNote ? `<span class="el-compat-chip neutral">${escapeHtml(el.compatNote)}</span>` : ""}
+                    </div>
+                  </div>
+
+                  <div class="el-card-body">
+                    <div class="el-meta-col">
+                      ${
+                        el.stats
+                          ? `<div class="el-panel-box">
+                              <div class="el-box-label">4대 지표 성향 (1위일수록 우수)</div>
+                              <div class="el-stats-list">
+                                ${renderStatRow("밀도", el.stats.density, el.stats.densityNote)}
+                                ${renderStatRow("양 (범위)", el.stats.volume, el.stats.volumeNote)}
+                                ${renderStatRow("시전시간", el.stats.cast, el.stats.castNote)}
+                                ${renderStatRow("지속시간", el.stats.duration, el.stats.durationNote)}
+                              </div>
+                            </div>`
+                          : ""
+                      }
+                      <div class="el-panel-box">
+                        <div class="el-box-label">속성 기본 규칙</div>
+                        <dl class="el-meta-dl">
+                          ${el.bodyAffinity ? `<div><dt>신체 적성</dt><dd>${escapeHtml(el.bodyAffinity)}</dd></div>` : ""}
+                          ${el.environment ? `<div><dt>발현 · 환경</dt><dd>${escapeHtml(el.environment)}</dd></div>` : ""}
+                          ${el.factions ? `<div><dt>대표 세력</dt><dd>${escapeHtml(el.factions)}</dd></div>` : ""}
+                          ${el.namingTone ? `<div><dt>작명 톤</dt><dd>${escapeHtml(el.namingTone)}</dd></div>` : ""}
+                        </dl>
+                      </div>
+                    </div>
+
+                    <div class="el-content-col">
+                      <div class="el-panel-box">
+                        <div class="el-box-label">대표 유파(○○류) 및 기술 목록</div>
+                        <div class="el-schools-list">
+                          ${(el.schools || [])
+                            .map(
+                              (sc) => `
+                                <div class="el-school-item">
+                                  <div class="el-school-head">
+                                    <span class="el-school-name">${escapeHtml(sc.name)}</span>
+                                    ${sc.tier ? `<span class="el-school-tier">${escapeHtml(sc.tier)}</span>` : ""}
+                                    ${sc.master ? `<span class="el-school-master">${escapeHtml(sc.master)}</span>` : ""}
+                                  </div>
+                                  ${sc.summary ? `<div class="el-school-summary">${escapeHtml(sc.summary)}</div>` : ""}
+                                  <div class="el-tech-list">
+                                    ${(sc.techniques || [])
+                                      .map((t) =>
+                                        typeof t === "string"
+                                          ? `<span class="el-tech-chip">${escapeHtml(t)}</span>`
+                                          : `<span class="el-tech-chip" title="${escapeHtml(t.note || "")}"><strong>${escapeHtml(t.name)}</strong>${t.note ? ` · ${escapeHtml(t.note)}` : ""}</span>`
+                                      )
+                                      .join("")}
+                                  </div>
+                                </div>
+                              `
+                            )
+                            .join("")}
+                        </div>
+                      </div>
+
+                      <div class="el-panel-box el-tactics-box">
+                        <div class="el-box-label">실전 운용법 · 전술 아카이브</div>
+                        ${
+                          el.tactics && el.tactics.length > 0
+                            ? `<ul class="el-tactics-list">
+                                ${el.tactics.map((tac) => `<li>${escapeHtml(tac)}</li>`).join("")}
+                              </ul>`
+                            : ""
+                        }
+                        ${
+                          el.memoNote
+                            ? `<div class="el-memo-slot">📝 ${escapeHtml(el.memoNote)}</div>`
+                            : ""
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Rich Worldbuilding: Embedded Interactive Atlas ──
+  function renderWorldAtlas() {
+    return `
+      <div class="world-atlas-wrap">
+        <iframe
+          id="world-atlas-frame"
+          class="world-atlas-frame"
+          sandbox="allow-scripts"
+          title="공식 세계 지도"
+        ></iframe>
+      </div>
+    `;
+  }
+
+  function hydrateWorldAtlas(novel) {
+    const frame = document.getElementById("world-atlas-frame");
+    if (!frame || !novel || !novel.worldAtlasHtml) return;
+    frame.onload = () => {
+      try {
+        frame.contentWindow.postMessage({ type: "set-theme", theme: state.settings.theme }, "*");
+      } catch {}
+    };
+    frame.srcdoc = novel.worldAtlasHtml;
+  }
+
+  function syncAtlasTheme() {
+    const frame = document.getElementById("world-atlas-frame");
+    if (!frame || !frame.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: "set-theme", theme: state.settings.theme }, "*");
+    } catch {}
+  }
+
   // ── Home View (Multi-Novel Bookshelf) ──
   function renderHome() {
-    const mergedNovels = LIBRARY.novels.map(getMergedNovel);
-    const featured = mergedNovels.find((n) => !n.isPlaceholder) || mergedNovels[0];
+    const mergedNovels = getAllNovels();
+    const featured = mergedNovels.find((n) => !n.isPlaceholder && !n.isPrivateNovel) || mergedNovels[0];
     const hist = state.history[featured.id];
     const continueEp =
       hist && featured.episodes.find((e) => e.id === hist.lastEpId);
@@ -573,11 +936,13 @@
                     .map((novel) => {
                       const epCount = novel.episodes.length;
                       return `
-                        <a href="#/novel/${novel.id}" class="novel-card ${novel.isPlaceholder ? "placeholder" : ""}">
+                        <a href="#/novel/${novel.id}" class="novel-card ${novel.isPlaceholder ? "placeholder" : ""} ${novel.isPrivateNovel ? "is-private" : ""}">
                           <div class="novel-card-cover">
                             ${
                               novel.cover
                                 ? `<img src="${novel.cover}" alt="${escapeHtml(novel.title)}" />`
+                                : novel.isPrivateNovel
+                                ? renderPrivateCover(novel)
                                 : `<div class="placeholder-cover">
                                      <div class="placeholder-plus">+</div>
                                      <div>새 작품 추가 예정</div>
@@ -586,6 +951,7 @@
                           </div>
                           <div class="novel-card-body">
                             <div class="badge-row" style="margin-bottom:8px;">
+                              ${novel.isPrivateNovel ? `<span class="draft-chip">🔒 비공개 · 기획</span>` : ""}
                               <span class="badge ${novel.status === "연재중" ? "status-active" : ""}">${escapeHtml(novel.status)}</span>
                               ${novel.genres
                                 .slice(0, 2)
@@ -593,7 +959,7 @@
                                 .join("")}
                             </div>
                             <h3 class="novel-card-title">${escapeHtml(novel.title)}</h3>
-                            <div class="novel-card-meta">${epCount > 0 ? `총 ${epCount}화 · ${novel.updatedAt}` : "연재 준비 중"}</div>
+                            <div class="novel-card-meta">${epCount > 0 ? `총 ${epCount}화 · ${novel.updatedAt}` : novel.isPrivateNovel ? `세계관 정리본 · ${novel.updatedAt}` : "연재 준비 중"}</div>
                             <p class="novel-card-desc">${escapeHtml(novel.logline)}</p>
                           </div>
                         </a>
@@ -614,7 +980,25 @@
   function renderDetail(novelId) {
     const novel = getNovelById(novelId);
     if (!novel) {
-      return `${renderNavbar()}<main class="container"><div class="empty-state">작품을 찾을 수 없습니다. <a href="#/" style="color:var(--accent)">서재로 돌아가기</a></div></main>`;
+      return `
+        ${renderNavbar()}
+        <main class="container">
+          <div class="empty-state">
+            <p style="margin:0 0 16px;">작품을 찾을 수 없습니다.${!state.authorUnlocked ? " 비공개 기획 작품이라면 작가 모드를 해제해 주세요." : ""}</p>
+            <div class="btn-row" style="justify-content:center;">
+              ${!state.authorUnlocked ? `<button class="btn btn-primary" data-open-author-modal>🔒 작가 모드 열기</button>` : ""}
+              <a href="#/" class="btn btn-secondary">서재로 돌아가기</a>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    if (state.lastDetailNovelId !== novel.id) {
+      state.lastDetailNovelId = novel.id;
+      state.detailTab = novel.episodes.length > 0 ? "episodes" : "world";
+      state.worldSubTab = "overview";
+      state.elementFilter = "all";
     }
 
     const hist = state.history[novel.id] || { lastEpId: null, readIds: [] };
@@ -632,12 +1016,13 @@
         : novel.episodes.length - 1
       : -1;
 
-    const availableWorld = novel.worldbuilding.filter(
-      (item) => (item.unlockEp ?? 0) <= latestEpNum
-    );
-    const availableChars = novel.characters.filter(
-      (ch) => (ch.unlockEp ?? 0) <= latestEpNum
-    );
+    const availableWorld = novel.isPrivateNovel
+      ? novel.worldbuilding
+      : novel.worldbuilding.filter((item) => (item.unlockEp ?? 0) <= latestEpNum);
+    const availableChars = novel.isPrivateNovel
+      ? novel.characters
+      : novel.characters.filter((ch) => (ch.unlockEp ?? 0) <= latestEpNum);
+    const hasStructuredWorld = Boolean(novel.historyMatrix || novel.elementCodex || novel.worldAtlasHtml);
 
     function epTagLabel(epNum) {
       return epNum === 0 ? "프롤로그 기준" : `${epNum}화 기준`;
@@ -713,46 +1098,104 @@
         `;
       }
     } else if (state.detailTab === "world") {
-      if (availableWorld.length === 0) {
+      if (availableWorld.length === 0 && !hasStructuredWorld) {
         tabContent = `<div class="empty-state">현재 최신화 기준으로 공개된 세계관 설정이 아직 없습니다.</div>`;
-      } else if (!state.codexUnlocked) {
+      } else if (!novel.isPrivateNovel && !state.codexUnlocked) {
         tabContent = renderSpoilerGate("세계관", availableWorld.length);
       } else {
-        tabContent = `
-          <div class="codex-banner">
-            <span>현재 공개된 최신화(<strong>${escapeHtml(latestEp.numberLabel)} · ${escapeHtml(latestEp.title)}</strong>) 기준으로 밝혀진 세계관만 표시됩니다.</span>
-            <button class="filter-pill" data-toggle-codex>🔒 다시 가리기</button>
-          </div>
-          <div class="codex-grid">
-            ${availableWorld
-              .map(
-                (item) => `
-                  <article class="codex-card">
-                    <div class="codex-cat">
-                      <span>${escapeHtml(item.category)}</span>
-                      <span class="unlock-chip">${escapeHtml(epTagLabel(item.unlockEp ?? 0))}</span>
-                    </div>
-                    <h3 class="codex-title">${escapeHtml(item.title)}</h3>
-                    <p class="codex-summary">${escapeHtml(item.summary)}</p>
-                    <p class="codex-detail">${escapeHtml(item.detail)}</p>
-                  </article>
-                `
-              )
-              .join("")}
-          </div>
-        `;
+        const subTabsHtml = hasStructuredWorld
+          ? `<div class="world-subtabs" role="tablist" aria-label="세계관 세부 보기">
+              <button class="world-subtab-btn ${state.worldSubTab === "overview" ? "active" : ""}" data-world-subtab="overview">
+                핵심 세계관 <span class="tab-count">${availableWorld.length}</span>
+              </button>
+              ${
+                novel.historyMatrix
+                  ? `<button class="world-subtab-btn ${state.worldSubTab === "history" ? "active" : ""}" data-world-subtab="history">
+                      역사 · 세력 연표
+                    </button>`
+                  : ""
+              }
+              ${
+                novel.elementCodex
+                  ? `<button class="world-subtab-btn ${state.worldSubTab === "elements" ? "active" : ""}" data-world-subtab="elements">
+                      속성별 마법 도감
+                    </button>`
+                  : ""
+              }
+              ${
+                novel.worldAtlasHtml
+                  ? `<button class="world-subtab-btn ${state.worldSubTab === "atlas" ? "active" : ""}" data-world-subtab="atlas">
+                      공식 지도
+                    </button>`
+                  : ""
+              }
+            </div>`
+          : "";
+
+        let worldBodyHtml = "";
+        if (state.worldSubTab === "history" && novel.historyMatrix) {
+          worldBodyHtml = renderHistoryMatrix(novel.historyMatrix);
+        } else if (state.worldSubTab === "elements" && novel.elementCodex) {
+          worldBodyHtml = renderElementCodex(novel.elementCodex);
+        } else if (state.worldSubTab === "atlas" && novel.worldAtlasHtml) {
+          worldBodyHtml = renderWorldAtlas();
+        } else {
+          worldBodyHtml = `
+            <div class="codex-grid">
+              ${availableWorld
+                .map(
+                  (item) => `
+                    <article class="codex-card">
+                      <div class="codex-cat">
+                        <span>${escapeHtml(item.category)}</span>
+                        ${
+                          novel.isPrivateNovel
+                            ? item.tag
+                              ? `<span class="unlock-chip">${escapeHtml(item.tag)}</span>`
+                              : ""
+                            : `<span class="unlock-chip">${escapeHtml(epTagLabel(item.unlockEp ?? 0))}</span>`
+                        }
+                      </div>
+                      <h3 class="codex-title">${escapeHtml(item.title)}</h3>
+                      <p class="codex-summary">${escapeHtml(item.summary)}</p>
+                      <p class="codex-detail">${escapeHtml(item.detail)}</p>
+                    </article>
+                  `
+                )
+                .join("")}
+            </div>
+          `;
+        }
+
+        const bannerHtml = novel.isPrivateNovel
+          ? `<div class="author-mode-banner">
+              <span>🔓 <strong>작가 전용 비공개 설정집</strong> — ${escapeHtml(novel.archiveVersion || "구상·세계관 최신 정리본")}</span>
+              <button class="filter-pill" data-lock-author>🔒 작가 모드 잠그기</button>
+            </div>`
+          : `<div class="codex-banner">
+              <span>현재 공개된 최신화(<strong>${escapeHtml(latestEp.numberLabel)} · ${escapeHtml(latestEp.title)}</strong>) 기준으로 밝혀진 세계관만 표시됩니다.</span>
+              <button class="filter-pill" data-toggle-codex>🔒 다시 가리기</button>
+            </div>`;
+
+        tabContent = `${bannerHtml}${subTabsHtml}${worldBodyHtml}`;
       }
     } else if (state.detailTab === "characters") {
       if (availableChars.length === 0) {
-        tabContent = `<div class="empty-state">현재 최신화 기준으로 공개된 인물 프로필이 아직 없습니다.</div>`;
-      } else if (!state.codexUnlocked) {
+        tabContent = `<div class="empty-state">현재 공개된 인물 프로필이 아직 없습니다.</div>`;
+      } else if (!novel.isPrivateNovel && !state.codexUnlocked) {
         tabContent = renderSpoilerGate("인물 프로필", availableChars.length);
       } else {
+        const charBanner = novel.isPrivateNovel
+          ? `<div class="author-mode-banner">
+              <span>🔓 <strong>작가 전용 인물 시드 · 초안</strong> — 세부 인물은 세계관 확정 후 보강됩니다.</span>
+              <button class="filter-pill" data-lock-author>🔒 작가 모드 잠그기</button>
+            </div>`
+          : `<div class="codex-banner">
+              <span>현재 공개된 최신화(<strong>${escapeHtml(latestEp.numberLabel)} · ${escapeHtml(latestEp.title)}</strong>)까지 등장한 인물과 정보만 표시됩니다.</span>
+              <button class="filter-pill" data-toggle-codex>🔒 다시 가리기</button>
+            </div>`;
         tabContent = `
-          <div class="codex-banner">
-            <span>현재 공개된 최신화(<strong>${escapeHtml(latestEp.numberLabel)} · ${escapeHtml(latestEp.title)}</strong>)까지 등장한 인물과 정보만 표시됩니다.</span>
-            <button class="filter-pill" data-toggle-codex>🔒 다시 가리기</button>
-          </div>
+          ${charBanner}
           <div class="codex-grid">
             ${availableChars
               .map(
@@ -799,6 +1242,8 @@
               ${
                 activeCover
                   ? `<img src="${activeCover.src}" alt="${escapeHtml(novel.title)}" />`
+                  : novel.isPrivateNovel
+                  ? renderPrivateCover(novel)
                   : `<div class="placeholder-cover"><div class="placeholder-plus">+</div><div>표지 준비 중</div></div>`
               }
             </div>
@@ -820,6 +1265,7 @@
             ${novel.subtitle ? `<div class="detail-subtitle">${escapeHtml(novel.subtitle)}</div>` : ""}
             <h1 class="detail-title">${escapeHtml(novel.title)}</h1>
             <div class="badge-row">
+              ${novel.isPrivateNovel ? `<span class="draft-chip">🔒 비공개 · 작가 전용</span>` : ""}
               <span class="badge ${novel.status === "연재중" ? "status-active" : ""}">${escapeHtml(novel.status)}</span>
               ${novel.genres.map((g) => `<span class="badge">${escapeHtml(g)}</span>`).join("")}
             </div>
@@ -1170,6 +1616,10 @@
       progressEl.style.width = "0%";
       if (route.view === "detail") {
         app.innerHTML = renderDetail(route.novelId);
+        const detailNovel = getNovelById(route.novelId);
+        if (state.detailTab === "world" && state.worldSubTab === "atlas" && detailNovel) {
+          hydrateWorldAtlas(detailNovel);
+        }
       } else {
         app.innerHTML = renderHome();
       }
@@ -1192,7 +1642,7 @@
 
   // Event delegation
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-set-highlights], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
+    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-world-subtab], [data-el-filter], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-set-highlights], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
 
     if (target && target.hasAttribute("data-close-author-modal")) {
       if (target.classList.contains("modal-backdrop") && e.target !== target) return;
@@ -1225,11 +1675,18 @@
       state.settings.theme = target.getAttribute("data-set-theme");
       saveSettings();
       render(false);
+      syncAtlasTheme();
     } else if (target.hasAttribute("data-filter")) {
       state.filter = target.getAttribute("data-filter");
       render(false);
     } else if (target.hasAttribute("data-tab")) {
       state.detailTab = target.getAttribute("data-tab");
+      render(false);
+    } else if (target.hasAttribute("data-world-subtab")) {
+      state.worldSubTab = target.getAttribute("data-world-subtab");
+      render(false);
+    } else if (target.hasAttribute("data-el-filter")) {
+      state.elementFilter = target.getAttribute("data-el-filter");
       render(false);
     } else if (target.hasAttribute("data-toggle-sort")) {
       state.episodeSort = state.episodeSort === "asc" ? "desc" : "asc";
