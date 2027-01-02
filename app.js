@@ -210,7 +210,9 @@
     filter: "전체",
     detailTab: "episodes",
     worldSubTab: "overview",
-    elementFilter: "all",
+    worldChapterId: null,
+    selectedElementId: null,
+    parchmentMode: "parchment", // parchment | dark
     lastDetailNovelId: null,
     episodeSort: "asc",
     codexUnlocked: false,
@@ -541,6 +543,283 @@
     `;
   }
 
+  // ── Rich Worldbuilding: Official Parchment Compendium (Click-to-Read Chapters) ──
+  function getParchmentClass() {
+    return state.parchmentMode === "parchment" ? "is-parchment" : "is-night-vellum";
+  }
+
+  function renderParchmentToggle() {
+    const isParchment = state.parchmentMode === "parchment";
+    return `
+      <button class="grimoire-mode-btn" data-toggle-parchment title="양피지 밝기 전환">
+        ${isParchment ? "🕯 야간 서책" : "📜 양피지 보기"}
+      </button>
+    `;
+  }
+
+  function renderCompendiumToc(compendium, novel) {
+    const volumes = compendium.volumes || [];
+    const chapters = compendium.chapters || [];
+    const chapterMap = new Map(chapters.map((c) => [c.id, c]));
+
+    const groupedHtml = volumes.length > 0
+      ? volumes
+          .map((vol) => {
+            const volChapters = (vol.chapterIds || [])
+              .map((id) => chapterMap.get(id))
+              .filter(Boolean);
+            return `
+              <section class="toc-volume">
+                <div class="toc-volume-head">
+                  <span class="toc-volume-num">${escapeHtml(vol.label)}</span>
+                  <h4 class="toc-volume-title">${escapeHtml(vol.title)}</h4>
+                  ${vol.desc ? `<span class="toc-volume-desc">${escapeHtml(vol.desc)}</span>` : ""}
+                </div>
+                <div class="toc-chapter-list">
+                  ${volChapters
+                    .map(
+                      (ch) => `
+                        <button type="button" class="toc-chapter-row" data-open-chapter="${escapeHtml(ch.id)}">
+                          <div class="toc-ch-left">
+                            <span class="toc-ch-roman">${escapeHtml(ch.roman || "")}</span>
+                            <div class="toc-ch-text">
+                              <div class="toc-ch-title-row">
+                                <span class="toc-ch-num">${escapeHtml(ch.numberLabel)}</span>
+                                <span class="toc-ch-title">${escapeHtml(ch.title)}</span>
+                              </div>
+                              ${ch.subtitle ? `<div class="toc-ch-sub">${escapeHtml(ch.subtitle)}</div>` : ""}
+                            </div>
+                          </div>
+                          <span class="toc-ch-arrow">펼치기 →</span>
+                        </button>
+                      `
+                    )
+                    .join("")}
+                </div>
+              </section>
+            `;
+          })
+          .join("")
+      : `<div class="toc-chapter-list">
+          ${chapters
+            .map(
+              (ch) => `
+                <button type="button" class="toc-chapter-row" data-open-chapter="${escapeHtml(ch.id)}">
+                  <div class="toc-ch-left">
+                    <span class="toc-ch-roman">${escapeHtml(ch.roman || "")}</span>
+                    <div class="toc-ch-text">
+                      <div class="toc-ch-title-row">
+                        <span class="toc-ch-num">${escapeHtml(ch.numberLabel)}</span>
+                        <span class="toc-ch-title">${escapeHtml(ch.title)}</span>
+                      </div>
+                      ${ch.subtitle ? `<div class="toc-ch-sub">${escapeHtml(ch.subtitle)}</div>` : ""}
+                    </div>
+                  </div>
+                  <span class="toc-ch-arrow">펼치기 →</span>
+                </button>
+              `
+            )
+            .join("")}
+        </div>`;
+
+    const appendices = [];
+    if (novel.historyMatrix) {
+      appendices.push({
+        subtab: "history",
+        label: "부록 I",
+        title: "역사 · 세력 계보 연표",
+        desc: "시대별 흐름과 세력·가문 계보, 9~10성 전설 일람"
+      });
+    }
+    if (novel.elementCodex) {
+      appendices.push({
+        subtab: "elements",
+        label: "부록 II",
+        title: "속성별 마법 도감",
+        desc: "속성별 4대 지표, 대표 유파와 기술, 실전 운용록"
+      });
+    }
+    if (novel.worldAtlasHtml) {
+      appendices.push({
+        subtab: "atlas",
+        label: "부록 III",
+        title: "대륙 공식 지도",
+        desc: "전체 대륙과 권역별 동일 비율 확대 아틀라스"
+      });
+    }
+
+    return `
+      <div class="grimoire-sheet ${getParchmentClass()}">
+        <div class="grimoire-inner">
+          <div class="grimoire-top-tools">
+            <span class="grimoire-seal">${escapeHtml(compendium.seal || "공식 세계관 전서")}</span>
+            ${renderParchmentToggle()}
+          </div>
+
+          <header class="grimoire-cover-head">
+            ${compendium.latinSubtitle ? `<div class="grimoire-latin">${escapeHtml(compendium.latinSubtitle)}</div>` : ""}
+            <h2 class="grimoire-book-title">${escapeHtml(compendium.bookTitle || "세계관 전서")}</h2>
+            <div class="grimoire-ornament"><span>✦</span></div>
+            ${compendium.preface ? `<p class="grimoire-preface">${escapeHtml(compendium.preface)}</p>` : ""}
+            ${compendium.compilerNote ? `<div class="grimoire-compiler">${escapeHtml(compendium.compilerNote)}</div>` : ""}
+          </header>
+
+          <div class="toc-volumes-wrap">
+            ${groupedHtml}
+          </div>
+
+          ${
+            appendices.length > 0
+              ? `<section class="toc-appendix-sec">
+                  <div class="toc-volume-head">
+                    <span class="toc-volume-num">APPENDIX</span>
+                    <h4 class="toc-volume-title">특별 부록 · 도감 및 아틀라스</h4>
+                  </div>
+                  <div class="toc-appendix-grid">
+                    ${appendices
+                      .map(
+                        (ap) => `
+                          <button type="button" class="toc-appendix-card" data-world-subtab="${escapeHtml(ap.subtab)}">
+                            <span class="toc-appendix-label">${escapeHtml(ap.label)}</span>
+                            <div class="toc-appendix-title">${escapeHtml(ap.title)}</div>
+                            <div class="toc-appendix-desc">${escapeHtml(ap.desc)}</div>
+                          </button>
+                        `
+                      )
+                      .join("")}
+                  </div>
+                </section>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCompendiumChapter(compendium, chapterId) {
+    const chapters = compendium.chapters || [];
+    const idx = chapters.findIndex((c) => c.id === chapterId);
+    const ch = chapters[idx];
+    if (!ch) return renderCompendiumToc(compendium, {});
+
+    const prevCh = idx > 0 ? chapters[idx - 1] : null;
+    const nextCh = idx < chapters.length - 1 ? chapters[idx + 1] : null;
+
+    return `
+      <article class="grimoire-sheet grimoire-folio ${getParchmentClass()}">
+        <div class="grimoire-inner">
+          <div class="folio-topbar">
+            <button type="button" class="folio-back-btn" data-open-chapter="">← 전서 목차로</button>
+            <div class="folio-topbar-right">
+              <span class="folio-page-pos">${escapeHtml(ch.numberLabel)} · ${idx + 1} / ${chapters.length}</span>
+              ${renderParchmentToggle()}
+            </div>
+          </div>
+
+          <header class="folio-header">
+            <div class="folio-kicker">
+              ${ch.volumeLabel ? `<span>${escapeHtml(ch.volumeLabel)}</span>` : ""}
+              ${ch.roman ? `<span>CAPUT ${escapeHtml(ch.roman)}</span>` : ""}
+            </div>
+            <h2 class="folio-title">${escapeHtml(ch.title)}</h2>
+            ${ch.subtitle ? `<p class="folio-subtitle">${escapeHtml(ch.subtitle)}</p>` : ""}
+            <div class="grimoire-ornament"><span>❖</span></div>
+            ${
+              ch.epigraph
+                ? `<blockquote class="folio-epigraph">
+                    <p>“${escapeHtml(ch.epigraph.text)}”</p>
+                    ${ch.epigraph.source ? `<footer>— ${escapeHtml(ch.epigraph.source)}</footer>` : ""}
+                  </blockquote>`
+                : ""
+            }
+          </header>
+
+          <div class="folio-body">
+            ${(ch.sections || [])
+              .map(
+                (sec) => `
+                  <section class="folio-section">
+                    ${sec.heading ? `<h3 class="folio-sec-heading">${escapeHtml(sec.heading)}</h3>` : ""}
+                    ${(sec.paragraphs || [])
+                      .map((p) => `<p class="folio-para">${escapeHtml(p)}</p>`)
+                      .join("")}
+                    ${
+                      sec.bullets && sec.bullets.length > 0
+                        ? `<ul class="folio-bullets">
+                            ${sec.bullets
+                              .map((b) =>
+                                typeof b === "string"
+                                  ? `<li>${escapeHtml(b)}</li>`
+                                  : `<li><strong>${escapeHtml(b.lead)}</strong> — ${escapeHtml(b.text)}</li>`
+                              )
+                              .join("")}
+                          </ul>`
+                        : ""
+                    }
+                    ${
+                      sec.table
+                        ? `<div class="folio-table-wrap">
+                            <table class="folio-table">
+                              <thead>
+                                <tr>${(sec.table.headers || []).map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr>
+                              </thead>
+                              <tbody>
+                                ${(sec.table.rows || [])
+                                  .map(
+                                    (row) =>
+                                      `<tr>${row
+                                        .map((cell, ci) =>
+                                          ci === 0
+                                            ? `<td class="folio-td-key">${escapeHtml(cell)}</td>`
+                                            : `<td>${escapeHtml(cell)}</td>`
+                                        )
+                                        .join("")}</tr>`
+                                  )
+                                  .join("")}
+                              </tbody>
+                            </table>
+                          </div>`
+                        : ""
+                    }
+                    ${
+                      sec.scholarNote
+                        ? `<aside class="folio-scholar-note">
+                            <div class="folio-note-label">학회 주석</div>
+                            <p>${escapeHtml(sec.scholarNote)}</p>
+                          </aside>`
+                        : ""
+                    }
+                  </section>
+                `
+              )
+              .join("")}
+
+            ${
+              ch.authorNote
+                ? `<details class="folio-author-note">
+                    <summary>✒ 작가 비고 · 서사 및 설계 메모 펼치기</summary>
+                    <p>${escapeHtml(ch.authorNote)}</p>
+                  </details>`
+                : ""
+            }
+          </div>
+
+          <nav class="folio-footer" aria-label="장 이동">
+            <button type="button" class="folio-nav-btn prev" ${prevCh ? `data-open-chapter="${escapeHtml(prevCh.id)}"` : "disabled"}>
+              <span class="folio-nav-dir">← 이전 장</span>
+              <span class="folio-nav-name">${prevCh ? `${escapeHtml(prevCh.numberLabel)} · ${escapeHtml(prevCh.title)}` : "전서의 첫 장입니다"}</span>
+            </button>
+            <button type="button" class="folio-nav-toc" data-open-chapter="">목차</button>
+            <button type="button" class="folio-nav-btn next" ${nextCh ? `data-open-chapter="${escapeHtml(nextCh.id)}"` : "disabled"}>
+              <span class="folio-nav-dir">다음 장 →</span>
+              <span class="folio-nav-name">${nextCh ? `${escapeHtml(nextCh.numberLabel)} · ${escapeHtml(nextCh.title)}` : "전서의 마지막 장입니다"}</span>
+            </button>
+          </nav>
+        </div>
+      </article>
+    `;
+  }
+
   // ── Rich Worldbuilding: History & Faction Genealogy Matrix ──
   function renderHistoryMatrix(matrix) {
     if (!matrix) return "";
@@ -549,135 +828,143 @@
     const eras = matrix.eras || [];
 
     return `
-      <div class="hm-wrap">
-        <div class="hm-header">
-          <div>
-            <h3 class="hm-title">${escapeHtml(matrix.title || "역사 · 세력 연표")}</h3>
-            ${matrix.subtitle ? `<p class="hm-subtitle">${escapeHtml(matrix.subtitle)}</p>` : ""}
+      <div class="grimoire-sheet grimoire-wide ${getParchmentClass()}">
+        <div class="grimoire-inner">
+          <div class="grimoire-top-tools">
+            <span class="grimoire-seal">부록 I · 역사 및 세력 계보록</span>
+            ${renderParchmentToggle()}
           </div>
-          ${
-            legend.length > 0
-              ? `<div class="hm-legend">
-                  ${legend
-                    .map(
-                      (item) =>
-                        `<span class="hm-el-pill" data-el="${escapeHtml(item.id)}"><span class="hm-el-dot"></span>${escapeHtml(item.label)}</span>`
-                    )
-                    .join("")}
-                </div>`
-              : ""
-          }
-        </div>
+          <div class="hm-wrap">
+            <div class="hm-header">
+              <div>
+                <h3 class="hm-title">${escapeHtml(matrix.title || "역사 · 세력 연표")}</h3>
+                ${matrix.subtitle ? `<p class="hm-subtitle">${escapeHtml(matrix.subtitle)}</p>` : ""}
+              </div>
+              ${
+                legend.length > 0
+                  ? `<div class="hm-legend">
+                      ${legend
+                        .map(
+                          (item) =>
+                            `<span class="hm-el-pill" data-el="${escapeHtml(item.id)}"><span class="hm-el-dot"></span>${escapeHtml(item.label)}</span>`
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+            </div>
 
-        ${
-          matrix.highlightStrip
-            ? `<div class="hm-balance-bar">
-                <div class="hm-balance-label">${escapeHtml(matrix.highlightStrip.label)}</div>
-                <div class="hm-balance-chain">
-                  ${(matrix.highlightStrip.items || [])
-                    .map((it, idx, arr) => {
-                      const sep = idx < arr.length - 1
-                        ? `<span class="hm-balance-arrow">${escapeHtml(it.nextRel || "→")}</span>`
-                        : "";
-                      return `
-                        <div class="hm-balance-node" data-el="${escapeHtml(it.element || "neutral")}">
-                          <span class="hm-el-dot"></span>
-                          <span class="hm-balance-name">${escapeHtml(it.name)}</span>
-                          ${it.meta ? `<span class="hm-balance-meta">${escapeHtml(it.meta)}</span>` : ""}
-                        </div>${sep}
-                      `;
-                    })
-                    .join("")}
-                </div>
-                ${matrix.highlightStrip.note ? `<div class="hm-balance-note">${escapeHtml(matrix.highlightStrip.note)}</div>` : ""}
-              </div>`
-            : ""
-        }
+            ${
+              matrix.highlightStrip
+                ? `<div class="hm-balance-bar">
+                    <div class="hm-balance-label">${escapeHtml(matrix.highlightStrip.label)}</div>
+                    <div class="hm-balance-chain">
+                      ${(matrix.highlightStrip.items || [])
+                        .map((it, idx, arr) => {
+                          const sep = idx < arr.length - 1
+                            ? `<span class="hm-balance-arrow">${escapeHtml(it.nextRel || "→")}</span>`
+                            : "";
+                          return `
+                            <div class="hm-balance-node" data-el="${escapeHtml(it.element || "neutral")}">
+                              <span class="hm-el-dot"></span>
+                              <span class="hm-balance-name">${escapeHtml(it.name)}</span>
+                              ${it.meta ? `<span class="hm-balance-meta">${escapeHtml(it.meta)}</span>` : ""}
+                            </div>${sep}
+                          `;
+                        })
+                        .join("")}
+                    </div>
+                    ${matrix.highlightStrip.note ? `<div class="hm-balance-note">${escapeHtml(matrix.highlightStrip.note)}</div>` : ""}
+                  </div>`
+                : ""
+            }
 
-        <div class="hm-scroll">
-          <div class="hm-grid" style="grid-template-columns: 185px repeat(${cols.length}, minmax(215px, 1fr));">
-            <div class="hm-col-head hm-col-era">시대 · 연대</div>
-            ${cols
-              .map(
-                (col) => `
-                  <div class="hm-col-head" style="--col-accent:${escapeHtml(col.accent || "var(--accent)")};">
-                    <div class="hm-col-title">${escapeHtml(col.title)}</div>
-                    ${col.subtitle ? `<div class="hm-col-sub">${escapeHtml(col.subtitle)}</div>` : ""}
-                  </div>
-                `
-              )
-              .join("")}
+            <div class="hm-scroll">
+              <div class="hm-grid" style="grid-template-columns: 185px repeat(${cols.length}, minmax(215px, 1fr));">
+                <div class="hm-col-head hm-col-era">시대 · 연대</div>
+                ${cols
+                  .map(
+                    (col) => `
+                      <div class="hm-col-head" style="--col-accent:${escapeHtml(col.accent || "var(--accent)")};">
+                        <div class="hm-col-title">${escapeHtml(col.title)}</div>
+                        ${col.subtitle ? `<div class="hm-col-sub">${escapeHtml(col.subtitle)}</div>` : ""}
+                      </div>
+                    `
+                  )
+                  .join("")}
 
-            ${eras
-              .map(
-                (era) => `
-                  <div class="hm-era-cell ${era.isCurrent ? "is-current" : ""}">
-                    <div class="hm-era-badge">${escapeHtml(era.eraLabel)}</div>
-                    <div class="hm-era-name">${escapeHtml(era.name)}</div>
-                    <div class="hm-era-period">${escapeHtml(era.period)}</div>
-                    ${era.summary ? `<div class="hm-era-summary">${escapeHtml(era.summary)}</div>` : ""}
-                  </div>
-                  ${cols
-                    .map((col) => {
-                      const cell = (era.cells && era.cells[col.id]) || null;
-                      if (!cell) {
-                        return `<div class="hm-cell hm-cell-empty"><span class="hm-empty-dash">—</span></div>`;
-                      }
-                      const events = cell.events || [];
-                      const nodes = cell.nodes || [];
-                      return `
-                        <div class="hm-cell ${era.isCurrent ? "is-current" : ""}">
-                          ${
-                            events.length > 0
-                              ? `<ul class="hm-events">
-                                  ${events.map((ev) => `<li>${escapeHtml(ev)}</li>`).join("")}
-                                </ul>`
-                              : ""
+                ${eras
+                  .map(
+                    (era) => `
+                      <div class="hm-era-cell ${era.isCurrent ? "is-current" : ""}">
+                        <div class="hm-era-badge">${escapeHtml(era.eraLabel)}</div>
+                        <div class="hm-era-name">${escapeHtml(era.name)}</div>
+                        <div class="hm-era-period">${escapeHtml(era.period)}</div>
+                        ${era.summary ? `<div class="hm-era-summary">${escapeHtml(era.summary)}</div>` : ""}
+                      </div>
+                      ${cols
+                        .map((col) => {
+                          const cell = (era.cells && era.cells[col.id]) || null;
+                          if (!cell) {
+                            return `<div class="hm-cell hm-cell-empty"><span class="hm-empty-dash">—</span></div>`;
                           }
-                          ${
-                            nodes.length > 0
-                              ? `<div class="hm-nodes">
-                                  ${nodes
-                                    .map(
-                                      (nd) => `
-                                        <div class="hm-node" data-el="${escapeHtml(nd.element || "neutral")}">
-                                          <div class="hm-node-top">
-                                            <span class="hm-el-dot"></span>
-                                            <span class="hm-node-name">${escapeHtml(nd.name)}</span>
-                                            ${nd.rank ? `<span class="hm-node-rank">${escapeHtml(nd.rank)}</span>` : ""}
-                                          </div>
-                                          ${nd.school ? `<div class="hm-node-school">${escapeHtml(nd.school)}</div>` : ""}
-                                          ${nd.note ? `<div class="hm-node-note">${escapeHtml(nd.note)}</div>` : ""}
-                                          ${nd.lineage ? `<div class="hm-node-lineage">${escapeHtml(nd.lineage)}</div>` : ""}
-                                        </div>
-                                      `
-                                    )
-                                    .join("")}
-                                </div>`
-                              : ""
-                          }
-                        </div>
-                      `;
-                    })
-                    .join("")}
-                `
-              )
-              .join("")}
+                          const events = cell.events || [];
+                          const nodes = cell.nodes || [];
+                          return `
+                            <div class="hm-cell ${era.isCurrent ? "is-current" : ""}">
+                              ${
+                                events.length > 0
+                                  ? `<ul class="hm-events">
+                                      ${events.map((ev) => `<li>${escapeHtml(ev)}</li>`).join("")}
+                                    </ul>`
+                                  : ""
+                              }
+                              ${
+                                nodes.length > 0
+                                  ? `<div class="hm-nodes">
+                                      ${nodes
+                                        .map(
+                                          (nd) => `
+                                            <div class="hm-node" data-el="${escapeHtml(nd.element || "neutral")}">
+                                              <div class="hm-node-top">
+                                                <span class="hm-el-dot"></span>
+                                                <span class="hm-node-name">${escapeHtml(nd.name)}</span>
+                                                ${nd.rank ? `<span class="hm-node-rank">${escapeHtml(nd.rank)}</span>` : ""}
+                                              </div>
+                                              ${nd.school ? `<div class="hm-node-school">${escapeHtml(nd.school)}</div>` : ""}
+                                              ${nd.note ? `<div class="hm-node-note">${escapeHtml(nd.note)}</div>` : ""}
+                                              ${nd.lineage ? `<div class="hm-node-lineage">${escapeHtml(nd.lineage)}</div>` : ""}
+                                            </div>
+                                          `
+                                        )
+                                        .join("")}
+                                    </div>`
+                                  : ""
+                              }
+                            </div>
+                          `;
+                        })
+                        .join("")}
+                    `
+                  )
+                  .join("")}
+              </div>
+            </div>
           </div>
         </div>
       </div>
     `;
   }
 
-  // ── Rich Worldbuilding: Element-Grouped Magic Codex ──
+  // ── Rich Worldbuilding: Element-Grouped Magic Codex (Click-to-Read Folio) ──
   function renderElementCodex(codex) {
     if (!codex) return "";
     const elements = codex.elements || [];
-    const activeFilter = state.elementFilter || "all";
-    const filtered = activeFilter === "all"
-      ? elements
-      : elements.filter((el) => el.id === activeFilter);
     const commonMechanics = codex.commonMechanics || [];
+    const selectedIdx = state.selectedElementId
+      ? elements.findIndex((el) => el.id === state.selectedElementId)
+      : -1;
+    const selectedEl = selectedIdx >= 0 ? elements[selectedIdx] : null;
 
     function renderStatRow(label, rank, note) {
       const pct = Math.max(18, (6 - rank) * 20);
@@ -694,146 +981,212 @@
       `;
     }
 
-    return `
-      <div class="el-codex-wrap">
-        <div class="hm-header">
-          <div>
-            <h3 class="hm-title">${escapeHtml(codex.title || "속성별 마법 도감")}</h3>
-            ${codex.subtitle ? `<p class="hm-subtitle">${escapeHtml(codex.subtitle)}</p>` : ""}
+    if (!selectedEl) {
+      return `
+        <div class="grimoire-sheet grimoire-wide ${getParchmentClass()}">
+          <div class="grimoire-inner">
+            <div class="grimoire-top-tools">
+              <span class="grimoire-seal">부록 II · 오대 속성 마법 도감</span>
+              ${renderParchmentToggle()}
+            </div>
+
+            <div class="el-codex-wrap">
+              <div class="hm-header">
+                <div>
+                  <h3 class="hm-title">${escapeHtml(codex.title || "속성별 마법 도감")}</h3>
+                  ${codex.subtitle ? `<p class="hm-subtitle">${escapeHtml(codex.subtitle)}</p>` : ""}
+                </div>
+              </div>
+
+              ${
+                commonMechanics.length > 0
+                  ? `<div class="el-mechanics-grid">
+                      ${commonMechanics
+                        .map(
+                          (m) => `
+                            <div class="el-mech-card">
+                              <div class="el-mech-title">${escapeHtml(m.title)}</div>
+                              <div class="el-mech-desc">${escapeHtml(m.desc)}</div>
+                            </div>
+                          `
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+
+              <div class="el-index-grid">
+                ${elements
+                  .map((el) => {
+                    const schoolCount = (el.schools || []).length;
+                    const techCount = (el.schools || []).reduce((acc, s) => acc + (s.techniques || []).length, 0);
+                    return `
+                      <button type="button" class="el-index-card" data-el="${escapeHtml(el.id)}" data-open-element="${escapeHtml(el.id)}">
+                        <div class="el-index-top">
+                          <span class="el-icon-badge">${escapeHtml(el.symbol || "◆")}</span>
+                          <div class="el-index-titles">
+                            <div class="el-index-name">${escapeHtml(el.name)}</div>
+                            ${el.tagline ? `<div class="el-index-tag">${escapeHtml(el.tagline)}</div>` : ""}
+                          </div>
+                        </div>
+                        <div class="el-compat-row">
+                          ${el.strongAgainst ? `<span class="el-compat-chip strong">우위 &gt; ${escapeHtml(el.strongAgainst)}</span>` : ""}
+                          ${el.weakAgainst ? `<span class="el-compat-chip weak">열세 &lt; ${escapeHtml(el.weakAgainst)}</span>` : ""}
+                          ${el.compatNote ? `<span class="el-compat-chip neutral">${escapeHtml(el.compatNote)}</span>` : ""}
+                        </div>
+                        ${
+                          el.stats
+                            ? `<div class="el-mini-stats">
+                                <span>밀도 <strong>${el.stats.density}위</strong></span>
+                                <span>양 <strong>${el.stats.volume}위</strong></span>
+                                <span>시전 <strong>${el.stats.cast}위</strong></span>
+                                <span>지속 <strong>${el.stats.duration}위</strong></span>
+                              </div>`
+                            : ""
+                        }
+                        <div class="el-index-foot">
+                          <span>유파 ${schoolCount}개 · 기술 ${techCount}종</span>
+                          <span class="toc-ch-arrow">도감 펼치기 →</span>
+                        </div>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
           </div>
         </div>
+      `;
+    }
 
-        ${
-          commonMechanics.length > 0
-            ? `<div class="el-mechanics-grid">
-                ${commonMechanics
+    const prevEl = selectedIdx > 0 ? elements[selectedIdx - 1] : null;
+    const nextEl = selectedIdx < elements.length - 1 ? elements[selectedIdx + 1] : null;
+
+    return `
+      <article class="grimoire-sheet grimoire-wide ${getParchmentClass()}">
+        <div class="grimoire-inner">
+          <div class="folio-topbar">
+            <button type="button" class="folio-back-btn" data-open-element="">← 속성 도감 목차로</button>
+            <div class="folio-topbar-right">
+              <div class="el-quick-pills">
+                ${elements
                   .map(
-                    (m) => `
-                      <div class="el-mech-card">
-                        <div class="el-mech-title">${escapeHtml(m.title)}</div>
-                        <div class="el-mech-desc">${escapeHtml(m.desc)}</div>
-                      </div>
+                    (el) => `
+                      <button type="button" class="el-filter-pill ${el.id === selectedEl.id ? "active" : ""}" data-el="${escapeHtml(el.id)}" data-open-element="${escapeHtml(el.id)}">
+                        <span class="hm-el-dot"></span>${escapeHtml(el.shortName || el.name.split(" ")[0])}
+                      </button>
                     `
                   )
                   .join("")}
-              </div>`
-            : ""
-        }
+              </div>
+              ${renderParchmentToggle()}
+            </div>
+          </div>
 
-        <div class="el-filter-bar" role="group" aria-label="속성 필터">
-          <button class="el-filter-pill ${activeFilter === "all" ? "active" : ""}" data-el-filter="all">
-            전체 (${elements.length})
-          </button>
-          ${elements
-            .map(
-              (el) => `
-                <button class="el-filter-pill ${activeFilter === el.id ? "active" : ""}" data-el="${escapeHtml(el.id)}" data-el-filter="${escapeHtml(el.id)}">
-                  <span class="hm-el-dot"></span>${escapeHtml(el.name)}
-                </button>
-              `
-            )
-            .join("")}
-        </div>
+          <div class="el-card el-folio-card" data-el="${escapeHtml(selectedEl.id)}">
+            <div class="el-card-head">
+              <div class="el-card-title-group">
+                <span class="el-icon-badge">${escapeHtml(selectedEl.symbol || "◆")}</span>
+                <div>
+                  <h4 class="el-card-title">${escapeHtml(selectedEl.name)}</h4>
+                  ${selectedEl.tagline ? `<div class="el-card-tagline">${escapeHtml(selectedEl.tagline)}</div>` : ""}
+                </div>
+              </div>
+              <div class="el-compat-row">
+                ${selectedEl.strongAgainst ? `<span class="el-compat-chip strong">우위 &gt; ${escapeHtml(selectedEl.strongAgainst)}</span>` : ""}
+                ${selectedEl.weakAgainst ? `<span class="el-compat-chip weak">열세 &lt; ${escapeHtml(selectedEl.weakAgainst)}</span>` : ""}
+                ${selectedEl.compatNote ? `<span class="el-compat-chip neutral">${escapeHtml(selectedEl.compatNote)}</span>` : ""}
+              </div>
+            </div>
 
-        <div class="el-card-list">
-          ${filtered
-            .map(
-              (el) => `
-                <article class="el-card" data-el="${escapeHtml(el.id)}">
-                  <div class="el-card-head">
-                    <div class="el-card-title-group">
-                      <span class="el-icon-badge">${escapeHtml(el.symbol || "◆")}</span>
-                      <div>
-                        <h4 class="el-card-title">${escapeHtml(el.name)}</h4>
-                        ${el.tagline ? `<div class="el-card-tagline">${escapeHtml(el.tagline)}</div>` : ""}
-                      </div>
-                    </div>
-                    <div class="el-compat-row">
-                      ${el.strongAgainst ? `<span class="el-compat-chip strong">우위 &gt; ${escapeHtml(el.strongAgainst)}</span>` : ""}
-                      ${el.weakAgainst ? `<span class="el-compat-chip weak">열세 &lt; ${escapeHtml(el.weakAgainst)}</span>` : ""}
-                      ${el.compatNote ? `<span class="el-compat-chip neutral">${escapeHtml(el.compatNote)}</span>` : ""}
-                    </div>
-                  </div>
-
-                  <div class="el-card-body">
-                    <div class="el-meta-col">
-                      ${
-                        el.stats
-                          ? `<div class="el-panel-box">
-                              <div class="el-box-label">4대 지표 성향 (1위일수록 우수)</div>
-                              <div class="el-stats-list">
-                                ${renderStatRow("밀도", el.stats.density, el.stats.densityNote)}
-                                ${renderStatRow("양 (범위)", el.stats.volume, el.stats.volumeNote)}
-                                ${renderStatRow("시전시간", el.stats.cast, el.stats.castNote)}
-                                ${renderStatRow("지속시간", el.stats.duration, el.stats.durationNote)}
-                              </div>
-                            </div>`
-                          : ""
-                      }
-                      <div class="el-panel-box">
-                        <div class="el-box-label">속성 기본 규칙</div>
-                        <dl class="el-meta-dl">
-                          ${el.bodyAffinity ? `<div><dt>신체 적성</dt><dd>${escapeHtml(el.bodyAffinity)}</dd></div>` : ""}
-                          ${el.environment ? `<div><dt>발현 · 환경</dt><dd>${escapeHtml(el.environment)}</dd></div>` : ""}
-                          ${el.factions ? `<div><dt>대표 세력</dt><dd>${escapeHtml(el.factions)}</dd></div>` : ""}
-                          ${el.namingTone ? `<div><dt>작명 톤</dt><dd>${escapeHtml(el.namingTone)}</dd></div>` : ""}
-                        </dl>
-                      </div>
-                    </div>
-
-                    <div class="el-content-col">
-                      <div class="el-panel-box">
-                        <div class="el-box-label">대표 유파(○○류) 및 기술 목록</div>
-                        <div class="el-schools-list">
-                          ${(el.schools || [])
-                            .map(
-                              (sc) => `
-                                <div class="el-school-item">
-                                  <div class="el-school-head">
-                                    <span class="el-school-name">${escapeHtml(sc.name)}</span>
-                                    ${sc.tier ? `<span class="el-school-tier">${escapeHtml(sc.tier)}</span>` : ""}
-                                    ${sc.master ? `<span class="el-school-master">${escapeHtml(sc.master)}</span>` : ""}
-                                  </div>
-                                  ${sc.summary ? `<div class="el-school-summary">${escapeHtml(sc.summary)}</div>` : ""}
-                                  <div class="el-tech-list">
-                                    ${(sc.techniques || [])
-                                      .map((t) =>
-                                        typeof t === "string"
-                                          ? `<span class="el-tech-chip">${escapeHtml(t)}</span>`
-                                          : `<span class="el-tech-chip" title="${escapeHtml(t.note || "")}"><strong>${escapeHtml(t.name)}</strong>${t.note ? ` · ${escapeHtml(t.note)}` : ""}</span>`
-                                      )
-                                      .join("")}
-                                  </div>
-                                </div>
-                              `
-                            )
-                            .join("")}
+            <div class="el-card-body">
+              <div class="el-meta-col">
+                ${
+                  selectedEl.stats
+                    ? `<div class="el-panel-box">
+                        <div class="el-box-label">4대 지표 성향 (1위일수록 우수)</div>
+                        <div class="el-stats-list">
+                          ${renderStatRow("밀도", selectedEl.stats.density, selectedEl.stats.densityNote)}
+                          ${renderStatRow("양 (범위)", selectedEl.stats.volume, selectedEl.stats.volumeNote)}
+                          ${renderStatRow("시전시간", selectedEl.stats.cast, selectedEl.stats.castNote)}
+                          ${renderStatRow("지속시간", selectedEl.stats.duration, selectedEl.stats.durationNote)}
                         </div>
-                      </div>
+                      </div>`
+                    : ""
+                }
+                <div class="el-panel-box">
+                  <div class="el-box-label">속성 기본 규칙</div>
+                  <dl class="el-meta-dl">
+                    ${selectedEl.bodyAffinity ? `<div><dt>신체 적성</dt><dd>${escapeHtml(selectedEl.bodyAffinity)}</dd></div>` : ""}
+                    ${selectedEl.environment ? `<div><dt>발현 · 환경</dt><dd>${escapeHtml(selectedEl.environment)}</dd></div>` : ""}
+                    ${selectedEl.factions ? `<div><dt>대표 세력</dt><dd>${escapeHtml(selectedEl.factions)}</dd></div>` : ""}
+                    ${selectedEl.namingTone ? `<div><dt>작명 톤</dt><dd>${escapeHtml(selectedEl.namingTone)}</dd></div>` : ""}
+                  </dl>
+                </div>
+              </div>
 
-                      <div class="el-panel-box el-tactics-box">
-                        <div class="el-box-label">실전 운용법 · 전술 아카이브</div>
-                        ${
-                          el.tactics && el.tactics.length > 0
-                            ? `<ul class="el-tactics-list">
-                                ${el.tactics.map((tac) => `<li>${escapeHtml(tac)}</li>`).join("")}
-                              </ul>`
-                            : ""
-                        }
-                        ${
-                          el.memoNote
-                            ? `<div class="el-memo-slot">📝 ${escapeHtml(el.memoNote)}</div>`
-                            : ""
-                        }
-                      </div>
-                    </div>
+              <div class="el-content-col">
+                <div class="el-panel-box">
+                  <div class="el-box-label">대표 유파(○○류) 및 기술 목록</div>
+                  <div class="el-schools-list">
+                    ${(selectedEl.schools || [])
+                      .map(
+                        (sc) => `
+                          <div class="el-school-item">
+                            <div class="el-school-head">
+                              <span class="el-school-name">${escapeHtml(sc.name)}</span>
+                              ${sc.tier ? `<span class="el-school-tier">${escapeHtml(sc.tier)}</span>` : ""}
+                              ${sc.master ? `<span class="el-school-master">${escapeHtml(sc.master)}</span>` : ""}
+                            </div>
+                            ${sc.summary ? `<div class="el-school-summary">${escapeHtml(sc.summary)}</div>` : ""}
+                            <div class="el-tech-list">
+                              ${(sc.techniques || [])
+                                .map((t) =>
+                                  typeof t === "string"
+                                    ? `<span class="el-tech-chip">${escapeHtml(t)}</span>`
+                                    : `<span class="el-tech-chip"><strong>${escapeHtml(t.name)}</strong>${t.note ? ` · ${escapeHtml(t.note)}` : ""}</span>`
+                                )
+                                .join("")}
+                            </div>
+                          </div>
+                        `
+                      )
+                      .join("")}
                   </div>
-                </article>
-              `
-            )
-            .join("")}
+                </div>
+
+                <div class="el-panel-box el-tactics-box">
+                  <div class="el-box-label">실전 운용법 · 전술 아카이브</div>
+                  ${
+                    selectedEl.tactics && selectedEl.tactics.length > 0
+                      ? `<ul class="el-tactics-list">
+                          ${selectedEl.tactics.map((tac) => `<li>${escapeHtml(tac)}</li>`).join("")}
+                        </ul>`
+                      : ""
+                  }
+                  ${
+                    selectedEl.memoNote
+                      ? `<div class="el-memo-slot">📝 ${escapeHtml(selectedEl.memoNote)}</div>`
+                      : ""
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <nav class="folio-footer" aria-label="속성 이동">
+            <button type="button" class="folio-nav-btn prev" ${prevEl ? `data-open-element="${escapeHtml(prevEl.id)}"` : "disabled"}>
+              <span class="folio-nav-dir">← 이전 속성</span>
+              <span class="folio-nav-name">${prevEl ? escapeHtml(prevEl.name) : "도감의 첫 속성입니다"}</span>
+            </button>
+            <button type="button" class="folio-nav-toc" data-open-element="">도감 목차</button>
+            <button type="button" class="folio-nav-btn next" ${nextEl ? `data-open-element="${escapeHtml(nextEl.id)}"` : "disabled"}>
+              <span class="folio-nav-dir">다음 속성 →</span>
+              <span class="folio-nav-name">${nextEl ? escapeHtml(nextEl.name) : "도감의 마지막 속성입니다"}</span>
+            </button>
+          </nav>
         </div>
-      </div>
+      </article>
     `;
   }
 
@@ -998,7 +1351,8 @@
       state.lastDetailNovelId = novel.id;
       state.detailTab = novel.episodes.length > 0 ? "episodes" : "world";
       state.worldSubTab = "overview";
-      state.elementFilter = "all";
+      state.worldChapterId = null;
+      state.selectedElementId = null;
     }
 
     const hist = state.history[novel.id] || { lastEpId: null, readIds: [] };
@@ -1022,7 +1376,12 @@
     const availableChars = novel.isPrivateNovel
       ? novel.characters
       : novel.characters.filter((ch) => (ch.unlockEp ?? 0) <= latestEpNum);
-    const hasStructuredWorld = Boolean(novel.historyMatrix || novel.elementCodex || novel.worldAtlasHtml);
+    const worldCount = novel.worldCompendium
+      ? (novel.worldCompendium.chapters || []).length
+      : availableWorld.length;
+    const hasStructuredWorld = Boolean(
+      novel.worldCompendium || novel.historyMatrix || novel.elementCodex || novel.worldAtlasHtml
+    );
 
     function epTagLabel(epNum) {
       return epNum === 0 ? "프롤로그 기준" : `${epNum}화 기준`;
@@ -1106,26 +1465,26 @@
         const subTabsHtml = hasStructuredWorld
           ? `<div class="world-subtabs" role="tablist" aria-label="세계관 세부 보기">
               <button class="world-subtab-btn ${state.worldSubTab === "overview" ? "active" : ""}" data-world-subtab="overview">
-                핵심 세계관 <span class="tab-count">${availableWorld.length}</span>
+                ${novel.worldCompendium ? "📖 세계관 전서" : "핵심 세계관"} <span class="tab-count">${worldCount}</span>
               </button>
               ${
                 novel.historyMatrix
                   ? `<button class="world-subtab-btn ${state.worldSubTab === "history" ? "active" : ""}" data-world-subtab="history">
-                      역사 · 세력 연표
+                      ⏳ 역사 · 세력 연표
                     </button>`
                   : ""
               }
               ${
                 novel.elementCodex
                   ? `<button class="world-subtab-btn ${state.worldSubTab === "elements" ? "active" : ""}" data-world-subtab="elements">
-                      속성별 마법 도감
+                      ✦ 속성별 마법 도감
                     </button>`
                   : ""
               }
               ${
                 novel.worldAtlasHtml
                   ? `<button class="world-subtab-btn ${state.worldSubTab === "atlas" ? "active" : ""}" data-world-subtab="atlas">
-                      공식 지도
+                      🗺 공식 지도
                     </button>`
                   : ""
               }
@@ -1139,6 +1498,10 @@
           worldBodyHtml = renderElementCodex(novel.elementCodex);
         } else if (state.worldSubTab === "atlas" && novel.worldAtlasHtml) {
           worldBodyHtml = renderWorldAtlas();
+        } else if (novel.worldCompendium) {
+          worldBodyHtml = state.worldChapterId
+            ? renderCompendiumChapter(novel.worldCompendium, state.worldChapterId)
+            : renderCompendiumToc(novel.worldCompendium, novel);
         } else {
           worldBodyHtml = `
             <div class="codex-grid">
@@ -1296,7 +1659,7 @@
               회차 목록 <span class="tab-count">${novel.episodes.length}</span>
             </button>
             <button class="tab-btn ${state.detailTab === "world" ? "active" : ""}" data-tab="world">
-              세계관 <span class="tab-count">${availableWorld.length}</span>
+              세계관 <span class="tab-count">${worldCount}</span>
             </button>
             <button class="tab-btn ${state.detailTab === "characters" ? "active" : ""}" data-tab="characters">
               인물 프로필 <span class="tab-count">${availableChars.length}</span>
@@ -1640,9 +2003,17 @@
     progressEl.style.width = `${pct}%`;
   }
 
+  function scrollToWorldSection() {
+    const anchor = document.querySelector(".tabs-bar");
+    if (anchor) {
+      const y = anchor.getBoundingClientRect().top + window.scrollY - 72;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    }
+  }
+
   // Event delegation
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-world-subtab], [data-el-filter], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-set-highlights], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
+    const target = e.target.closest("[data-set-theme], [data-filter], [data-tab], [data-world-subtab], [data-open-chapter], [data-open-element], [data-toggle-parchment], [data-toggle-sort], [data-toggle-codex], [data-cover-idx], [data-toggle-settings], [data-toggle-ep-menu], [data-set-font], [data-font-delta], [data-set-lh], [data-set-width], [data-set-highlights], [data-go], [data-open-author-modal], [data-close-author-modal], [data-lock-author]");
 
     if (target && target.hasAttribute("data-close-author-modal")) {
       if (target.classList.contains("modal-backdrop") && e.target !== target) return;
@@ -1684,9 +2055,24 @@
       render(false);
     } else if (target.hasAttribute("data-world-subtab")) {
       state.worldSubTab = target.getAttribute("data-world-subtab");
+      if (state.worldSubTab === "overview") state.worldChapterId = null;
+      if (state.worldSubTab === "elements") state.selectedElementId = null;
       render(false);
-    } else if (target.hasAttribute("data-el-filter")) {
-      state.elementFilter = target.getAttribute("data-el-filter");
+      scrollToWorldSection();
+    } else if (target.hasAttribute("data-open-chapter")) {
+      const chId = target.getAttribute("data-open-chapter");
+      state.worldSubTab = "overview";
+      state.worldChapterId = chId || null;
+      render(false);
+      scrollToWorldSection();
+    } else if (target.hasAttribute("data-open-element")) {
+      const elId = target.getAttribute("data-open-element");
+      state.worldSubTab = "elements";
+      state.selectedElementId = elId || null;
+      render(false);
+      scrollToWorldSection();
+    } else if (target.hasAttribute("data-toggle-parchment")) {
+      state.parchmentMode = state.parchmentMode === "parchment" ? "dark" : "parchment";
       render(false);
     } else if (target.hasAttribute("data-toggle-sort")) {
       state.episodeSort = state.episodeSort === "asc" ? "desc" : "asc";
